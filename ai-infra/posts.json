@@ -1,0 +1,10 @@
+[
+  {
+    "title": "vLLM-Ascend MoE \u901a\u7b97\u878d\u5408\u6570\u636e\u6d41\u5206\u6790",
+    "url": "/ai-infra/moe-fusion-dataflow.html",
+    "date": "2026-12-15",
+    "excerpt": "\u57fa\u4e8e vllm_ascend/ops/fused_moe/ \u4e1a\u52a1\u4ee3\u7801\uff0c\u5206\u6790 AllGather / All2AllV / MC2 / FusedMC2 / MegaMoe \u4e94\u79cd\u65b9\u6848\u7684\u7ef4\u5ea6\u5173\u7cfb\u3001\u878d\u5408\u6f14\u8fdb\u3001\u6570\u636e\u6d41\u5bf9\u6bd4\u4e0e\u81ea\u52a8\u9009\u62e9\u903b\u8f91\u3002",
+    "category": "AI Infra",
+    "tags": ["AI Infra"]
+  }
+]
