@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>vLLM-Ascend MoE 通算融合数据流分析</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: #0f1117;
+  color: #e0e0e0;
+  padding: 24px;
+  min-width: 1200px;
+  max-width: 1480px;
+  margin: 0 auto;
+}
+h1 { font-size: 26px; margin-bottom: 6px; color: #fff; }
+.subtitle { color: #8b90a0; font-size: 14px; margin-bottom: 24px; }
+h2 { font-size: 18px; color: #7eb8ff; margin: 28px 0 12px 0; border-bottom: 1px solid #2a2d3a; padding-bottom: 6px; }
+h3 { font-size: 14px; color: #c0c5d4; margin-bottom: 8px; }
+.section { margin-bottom: 32px; }
+.desc { font-size: 13px; color: #9aa0b0; line-height: 1.7; margin-bottom: 12px; max-width: 1100px; }
+
+/* Dimension table */
+.dim-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 16px; }
+.dim-table th { background: #1e2130; color: #7eb8ff; padding: 10px 14px; text-align: left; border: 1px solid #2a2d3a; font-weight: 600; }
+.dim-table td { background: #161821; padding: 10px 14px; border: 1px solid #2a2d3a; color: #c0c5d4; line-height: 1.5; }
+.dim-table tr:hover td { background: #1c1f2a; }
+
+/* Flow diagrams */
+.flow-container {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 12px;
+}
+.flow-card {
+  background: #161821;
+  border: 1px solid #2a2d3a;
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+.flow-card-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.flow-card-sub { font-size: 11px; color: #8b90a0; margin-bottom: 12px; }
+.flow-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 12px;
+}
+.step-box {
+  padding: 8px 10px;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.3;
+  flex: 1;
+}
+.arrow-down {
+  text-align: center;
+  color: #555;
+  font-size: 18px;
+  margin: 2px 0;
+}
+.tag {
+  display: inline-block;
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  margin-left: 6px;
+  font-weight: 600;
+}
+.tag-comm { background: #2d3a1f; color: #a5c261; }
+.tag-comp { background: #2a2040; color: #b388ff; }
+.tag-fused { background: #3a1f1f; color: #ff8a65; }
+.tag-cann { background: #1f2d3a; color: #4fc3f7; }
+
+/* Color coding */
+.color-comm { background: #1a2a14; border: 1px solid #3d5a1a; color: #a5c261; }
+.color-comp { background: #221a30; border: 1px solid #3a2055; color: #b388ff; }
+.color-fused { background: #2a1a1a; border: 1px solid #5a2a1a; color: #ff8a65; }
+.color-prepare { background: #1a1a22; border: 1px solid #333; color: #9090a0; }
+.color-cann { background: #0d1f2d; border: 1px solid #155570; color: #4fc3f7; }
+
+/* Progression bar */
+.progression {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  margin: 16px 0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.prog-step {
+  flex: 1;
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 12px;
+  border-right: 2px solid #0f1117;
+}
+.prog-step:last-child { border-right: none; }
+.prog-label { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+.prog-desc { font-size: 11px; color: #8b90a0; line-height: 1.4; }
+
+/* Code reference */
+.code-ref {
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 11px;
+  color: #7eb8ff;
+  background: #0d0f15;
+  padding: 2px 6px;
+  border-radius: 3px;
+  display: inline-block;
+  margin-top: 4px;
+}
+.legend { display: flex; gap: 20px; font-size: 12px; margin: 12px 0; flex-wrap: wrap; }
+.legend-item { display: flex; align-items: center; gap: 6px; }
+.legend-dot { width: 14px; height: 14px; border-radius: 3px; }
+.note {
+  font-size: 12px;
+  color: #8b90a0;
+  background: #11131a;
+  border-left: 3px solid #7eb8ff;
+  padding: 8px 12px;
+  margin: 8px 0;
+  line-height: 1.6;
+}
+.flow-detail {
+  font-size: 11px;
+  color: #7a7f90;
+  margin-top: 8px;
+  line-height: 1.5;
+  border-top: 1px solid #2a2d3a;
+  padding-top: 8px;
+}
+.token-label { font-size: 10px; color: #6a6f80; }
+.rank-label { font-size: 10px; color: #7eb8ff; font-weight: 600; }
+/* Macro diagrams */
+.macro-blocks { display:flex; flex-direction:column; gap:10px; margin:12px 0; }
+.macro-row { display:grid; grid-template-columns:90px minmax(0,1fr) 64px; align-items:center; gap:12px; }
+.macro-name { font-size:13px; font-weight:700; text-align:right; }
+.macro-pipeline { display:grid; grid-template-columns:repeat(9, minmax(0,1fr)); gap:5px; }
+.macro-count { font-size:12px; color:#8b90a0; text-align:center; }
+.mb {
+  padding:6px 4px; border-radius:5px; font-size:11px; text-align:center; height:54px;
+  display:flex; flex-direction:column; justify-content:center; line-height:1.3; overflow:hidden;
+}
+.mb.comm { background:#1a2a14; border:1px solid #3d5a1a; color:#a5c261; }
+.mb.comp { background:#221a30; border:1px solid #3a2055; color:#b388ff; }
+.mb.cann { background:#0d1f2d; border:1px solid #155570; color:#4fc3f7; }
+.mb.fused { background:#2a1a1a; border:1px solid #5a2a1a; color:#ff8a65; }
+.mb.megamoe { background:#2d1a18; border:1px solid #5a1a1a; color:#ff6b6b; }
+.mb.span2 { grid-column:span 2; }
+.mb.big { grid-column:1 / -1; font-size:13px; font-weight:700; }
+.mb.big .mb-sub { font-weight:400; }
+.mb-sub { font-size:10px; opacity:0.7; margin-top:2px; }
+
+/* Rank interaction diagrams */
+.rank-grid { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:14px; margin-top:12px; }
+.rank-card { background:#161821; border:1px solid #2a2d3a; border-radius:8px; padding:14px; display:flex; flex-direction:column; }
+.rank-card-title { font-size:14px; font-weight:700; margin-bottom:10px; text-align:center; }
+.rank-diagram {
+  display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:4px; text-align:center; margin-bottom:10px;
+}
+.rank-box {
+  padding:6px 2px; border-radius:5px; font-size:11px; background:#1a1a22; border:1px solid #333; color:#c0c5d4;
+}
+.rank-box .rt { font-size:9px; color:#8b90a0; }
+.rank-box.all { background:#1a2a14; border:1px solid #3d5a1a; color:#a5c261; }
+.rank-box.cann-box { background:#0d1f2d; border:1px solid #155570; color:#4fc3f7; }
+.rank-box.fused-box { background:#2a1a1a; border:1px solid #5a2a1a; color:#ff8a65; }
+.rank-box.megamoe-box { background:#2d1a18; border:1px solid #5a1a1a; color:#ff6b6b; }
+.flow-arrow { font-size:11px; color:#666; padding:4px 0; text-align:center; }
+.rank-note { font-size:11px; color:#8b90a0; text-align:center; margin-top:auto; border-top:1px solid #2a2d3a; padding-top:8px; }
+
+/* Quadrant chart */
+.quadrant-chart { display:flex; gap:8px; margin:12px 0 34px; }
+.quad-y-label { writing-mode:vertical-lr; transform:rotate(180deg); font-size:12px; color:#8b90a0; display:flex; align-items:center; justify-content:center; }
+.quad-plot {
+  position:relative; width:100%; height:320px;
+  background:#11131a; border:1px solid #2a2d3a; border-radius:6px;
+}
+.quad-grid-h { position:absolute; left:0; right:0; height:1px; background:#1e2130; }
+.quad-grid-v { position:absolute; top:0; bottom:0; width:1px; background:#1e2130; }
+.quad-dot {
+  position:absolute; width:16px; height:16px; border-radius:50%;
+  background:#161821; border:2px solid; transform:translate(-50%,50%);
+  z-index:2;
+}
+.quad-dot-label {
+  position:absolute; top:18px; left:50%; transform:translateX(-50%);
+  font-size:11px; font-weight:600; white-space:nowrap;
+}
+.quad-axis-x-label {
+  position:absolute; bottom:-22px; left:50%; transform:translateX(-50%);
+  font-size:12px; color:#8b90a0;
+}
+
+/* All2All vs All2AllV comparison */
+.a2a-compare { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:12px 0; }
+.a2a-panel { background:#161821; border:1px solid #2a2d3a; border-radius:8px; padding:14px; }
+.a2a-title { font-size:13px; font-weight:700; margin-bottom:10px; }
+.a2a-row { display:flex; align-items:center; gap:14px; margin:8px 0; font-size:11px; }
+.a2a-src { width:30px; color:#7eb8ff; font-weight:600; flex-shrink:0; }
+.a2a-chunk { display:flex; align-items:center; gap:4px; }
+.a2a-dest { font-size:10px; color:#8b90a0; margin-right:2px; }
+.a2a-unit { width:14px; height:14px; border-radius:3px; }
+.a2a-unit.d0 { background:#3d5a1a; border:1px solid #5a8028; }
+.a2a-unit.d1 { background:#3a2055; border:1px solid #5a3585; }
+.a2a-empty { font-size:10px; color:#5a5f70; font-style:italic; }
+.a2a-note { font-size:11px; color:#8b90a0; margin-top:10px; border-top:1px solid #2a2d3a; padding-top:8px; line-height:1.5; }
+</style>
+</head>
+<body>
+<div style="max-width:1480px;margin:0 auto;padding:10px 24px 0;"><a href="/ai-infra/" style="color:#7eb8ff;font-size:13px;text-decoration:none;">&larr; 返回 AI Infra 列表</a></div>
+
+<h1>vLLM-Ascend MoE 通算融合数据流分析</h1>
+<div class="subtitle">基于 vllm_ascend/ops/fused_moe/ 业务代码 | MoECommType 枚举 + 选择逻辑 + 数据流对比</div>
+
+<!-- Dimension Analysis -->
+<div class="section">
+<h2>维度分析：这些概念是同一维度吗？</h2>
+<div class="desc">
+  <strong>不是同一维度。</strong> 它们构成了一个从「通信原语选择」到「通算融合深度」的渐进演进体系，可以拆解为两个正交维度叠加：
+</div>
+
+<table class="dim-table">
+<tr>
+  <th style="width:110px">概念</th>
+  <th style="width:140px">维度归属</th>
+  <th style="width:120px">代码枚举/标志</th>
+  <th>本质含义</th>
+  <th style="width:200px">核心代码位置</th>
+</tr>
+<tr>
+  <td><strong>AllGather</strong></td>
+  <td>通信原语层</td>
+  <td><code>MoECommType.ALLGATHER</code></td>
+  <td>所有 rank 先 AllGather 聚合全部 token，各 rank 只计算本地 expert 对应的 token 切片，最后 ReduceScatter 回去。通信与计算完全分离。</td>
+  <td><code>PrepareAndFinalizeWithAllGather</code><br><code>TokenDispatcherWithAllGather</code></td>
+</tr>
+<tr>
+  <td><strong>All2All<br>(All2AllV)</strong></td>
+  <td>通信原语层</td>
+  <td><code>MoECommType.ALLTOALL</code></td>
+  <td>实际使用 <strong>AllToAllV</strong>（变长切分）：token 按 expert 归属 permute 后，经 <code>dist.all_to_all_single</code> 带 splits 参数（底层 HCCL alltoallv）精准点对点交换，每个 rank 只收自己 expert 的 token。通信与计算分离，前后各一次 AllToAllV。</td>
+  <td><code>PrepareAndFinalizeWithAll2All</code><br><code>TokenDispatcherWithAll2AllV</code><br><code>moe_utils.async_all_to_all</code></td>
+</tr>
+<tr>
+  <td><strong>MC2</strong></td>
+  <td>通信原语 + 部分融合</td>
+  <td><code>MoECommType.MC2</code></td>
+  <td>使用 CANN 的 <code>npu_moe_distribute_dispatch_v2</code> 和 <code>npu_moe_distribute_combine_v2</code> 算子，将 routing + 通信 + mask 处理融合在一个 kernel 内。dispatch 和 combine 各一次调用，但 MLP 计算仍然独立执行。</td>
+  <td><code>TokenDispatcherWithMC2</code><br><code>PrepareAndFinalizeWithMC2</code></td>
+</tr>
+<tr>
+  <td><strong>FusedMC2</strong><br>(fused2mc2)</td>
+  <td>通算融合层</td>
+  <td><code>MoECommType.FUSED_MC2</code></td>
+  <td>在 MC2 通信基础上，进一步把 dispatch + GMM1 + activation + GMM2 + combine 融合为<strong>单个 kernel 调用</strong> (<code>dispatch_ffn_combine</code>)。通信和计算不再可分离，全在一个 C++ op 内完成。</td>
+  <td><code>FusedMC2CommImpl.fused_experts()</code><br>调 <code>torch.ops._C_ascend.dispatch_ffn_combine</code></td>
+</tr>
+<tr>
+  <td><strong>MegaMoe</strong></td>
+  <td>极致通算融合层</td>
+  <td><code>use_cann_megamoe()=True</code><br>(仍在 FUSED_MC2 内)</td>
+  <td>CANN 顶层 MegaMoe 算子：在 dispatch_ffn_combine 基础上再融合 shared expert 计算、量化反量化、topk 权重处理等，一个算子完成路由专家 + 共享专家全部前向。</td>
+  <td><code>FusedMC2CommImpl._apply_cann_mega_moe()</code><br>调 <code>self.mega_moe()</code></td>
+</tr>
+</table>
+
+<div class="note">
+  <strong>结论：</strong>AllGather 和 All2All 是同一维度（通信原语选择）；MC2 是通信原语 + 路由融合的中间态；FusedMC2 是在 MC2 通信基础上做通算融合的进阶层；MegaMoe 是 FusedMC2 内部的终极融合算子。后三者是<strong>递进融合关系</strong>，不是并列选择。
+</div>
+</div>
+
+<!-- Fusion Progression -->
+<div class="section">
+<h2>融合层级演进</h2>
+<div class="desc">从通信与计算完全分离，到极致单算子融合，逐级减少 kernel launch 开销和中间显存读写：</div>
+
+<div class="progression">
+  <div class="prog-step" style="background:#1a2a14;">
+    <div class="prog-label" style="color:#a5c261;">AllGather</div>
+    <div class="prog-desc">AG → 本地计算 → RS<br>3次大通信<br>计算完全独立</div>
+  </div>
+  <div class="prog-step" style="background:#1e2a18;">
+    <div class="prog-label" style="color:#8aab51;">All2All</div>
+    <div class="prog-desc">Permute → A2Av → 计算 → A2Av → Unpermute<br>2次精准通信<br>计算完全独立</div>
+  </div>
+  <div class="prog-step" style="background:#222a1a;">
+    <div class="prog-label" style="color:#b8d266;">MC2</div>
+    <div class="prog-desc">dispatch(路由+通信融合) → 计算 → combine(通信+权重融合)<br>2次融合通信算子<br>计算独立但通信已融合</div>
+  </div>
+  <div class="prog-step" style="background:#2a2018;">
+    <div class="prog-label" style="color:#ff8a65;">FusedMC2</div>
+    <div class="prog-desc">dispatch_ffn_combine<br>1个kernel: dispatch+GMM1+act+GMM2+combine<br>通算不可分</div>
+  </div>
+  <div class="prog-step" style="background:#2d1a18;">
+    <div class="prog-label" style="color:#ff6b6b;">MegaMoe</div>
+    <div class="prog-desc">mega_moe<br>1个kernel: 上述全部 + shared expert + 量化 + topk<br>极致融合</div>
+  </div>
+</div>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot" style="background:#a5c261;"></div>通信原语层（通信与计算分离）</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#b8d266;"></div>路由通信融合层</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#ff8a65;"></div>通算融合层</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#ff6b6b;"></div>极致融合层（含共享专家）</div>
+</div>
+</div>
+
+<!-- Macro View: Simple Diagrams -->
+<div class="section">
+<h2>宏观对比图</h2>
+<div class="desc">用更简洁的视角，从通信与计算的分离/融合程度、pipeline 阶段数两个角度，直观展示五种方案的本质差异。</div>
+
+<!-- Diagram 1: Block Merge View -->
+<h3>图 A：阶段合并视角 — 从分散到单一</h3>
+<div class="desc">每种方案需要执行的独立阶段数逐渐减少。每个色块代表一次独立的 kernel launch 或通信操作。色块越少 = 融合越深 = 开销越低。</div>
+
+<div class="macro-blocks">
+  <!-- AllGather -->
+  <div class="macro-row">
+    <div class="macro-name" style="color:#a5c261;">AllGather</div>
+    <div class="macro-pipeline">
+      <div class="mb comm">AllGather</div>
+      <div class="mb comp">路由排序</div>
+      <div class="mb comp">GMM1</div>
+      <div class="mb comp">Act</div>
+      <div class="mb comp">GMM2</div>
+      <div class="mb comp">Unpermute</div>
+      <div class="mb comm">ReduceScatter</div>
+    </div>
+    <div class="macro-count">7 阶段</div>
+  </div>
+  <!-- All2All -->
+  <div class="macro-row">
+    <div class="macro-name" style="color:#8aab51;">All2All</div>
+    <div class="macro-pipeline">
+      <div class="mb comp">Permute</div>
+      <div class="mb comm">AllToAllV</div>
+      <div class="mb comp">重排</div>
+      <div class="mb comp">GMM1</div>
+      <div class="mb comp">Act</div>
+      <div class="mb comp">GMM2</div>
+      <div class="mb comp">Unpermute</div>
+      <div class="mb comm">AllToAllV</div>
+      <div class="mb comp">合并</div>
+    </div>
+    <div class="macro-count">9 阶段</div>
+  </div>
+  <!-- MC2 -->
+  <div class="macro-row">
+    <div class="macro-name" style="color:#b8d266;">MC2</div>
+    <div class="macro-pipeline">
+      <div class="mb cann span2">dispatch<br><span class="mb-sub">路由+通信</span></div>
+      <div class="mb comp">GMM1</div>
+      <div class="mb comp">Act</div>
+      <div class="mb comp">GMM2</div>
+      <div class="mb cann span2">combine<br><span class="mb-sub">通信+加权</span></div>
+    </div>
+    <div class="macro-count">5 阶段</div>
+  </div>
+  <!-- FusedMC2 -->
+  <div class="macro-row">
+    <div class="macro-name" style="color:#ff8a65;">FusedMC2</div>
+    <div class="macro-pipeline">
+      <div class="mb fused big">dispatch_ffn_combine<br><span class="mb-sub">dispatch + GMM1 + Act + GMM2 + combine</span></div>
+    </div>
+    <div class="macro-count">1 阶段</div>
+  </div>
+  <!-- MegaMoe -->
+  <div class="macro-row">
+    <div class="macro-name" style="color:#ff6b6b;">MegaMoe</div>
+    <div class="macro-pipeline">
+      <div class="mb megamoe big">mega_moe<br><span class="mb-sub">上述全部 + shared expert + 量化 + topk加权</span></div>
+    </div>
+    <div class="macro-count">1 阶段</div>
+  </div>
+</div>
+
+<div class="legend" style="margin-top:12px;">
+  <div class="legend-item"><div class="legend-dot" style="background:#3d5a1a;"></div>独立通信操作</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#3a2055;"></div>独立计算操作</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#155570;"></div>CANN 融合通信算子</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#5a2a1a;"></div>通算全融合 kernel</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#5a1a1a;"></div>极致融合 kernel</div>
+</div>
+
+<!-- Diagram 2: Rank Interaction View -->
+<h3 style="margin-top:28px;">图 B：Rank 间交互视角 — token 怎么流动</h3>
+<div class="desc">简化的多 rank 视图，只看 token 的流动方向和范围，不看内部计算细节。</div>
+
+<div class="rank-grid">
+  <!-- AllGather -->
+  <div class="rank-card">
+    <div class="rank-card-title" style="color:#a5c261;">AllGather</div>
+    <div class="rank-diagram">
+      <div class="rank-box r0">R0<br><span class="rt">token A</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">token B</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">token C</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">token D</span></div>
+      <div class="flow-arrow" style="grid-column:1/-1;">↓ 全员聚合 ↓</div>
+      <div class="rank-box all" style="grid-column:1/-1;">每个 Rank 都拿到 A+B+C+D</div>
+      <div class="flow-arrow" style="grid-column:1/-1;">↓ 各自算本地 expert ↓</div>
+      <div class="rank-box r0">R0<br><span class="rt">结果 A</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">结果 B</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">结果 C</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">结果 D</span></div>
+    </div>
+    <div class="rank-note">通信量大：全员拿全部 token</div>
+  </div>
+
+  <!-- All2All -->
+  <div class="rank-card">
+    <div class="rank-card-title" style="color:#8aab51;">All2All</div>
+    <div class="rank-diagram">
+      <div class="rank-box r0">R0<br><span class="rt">A→E0,E3</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">B→E1,E2</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">C→E0,E2</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">D→E1,E3</span></div>
+      <div class="flow-arrow" style="grid-column:1/-1;">↔ 精准点对点交换 ↔</div>
+      <div class="rank-box r0">R0<br><span class="rt">收 E0 的 token</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">收 E1 的 token</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">收 E2 的 token</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">收 E3 的 token</span></div>
+      <div class="flow-arrow" style="grid-column:1/-1;">↔ 结果送回 ↔</div>
+      <div class="rank-box r0">R0<br><span class="rt">结果 A</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">结果 B</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">结果 C</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">结果 D</span></div>
+    </div>
+    <div class="rank-note">通信精准：只传需要的 token</div>
+  </div>
+
+  <!-- MC2 -->
+  <div class="rank-card">
+    <div class="rank-card-title" style="color:#b8d266;">MC2</div>
+    <div class="rank-diagram">
+      <div class="rank-box r0">R0<br><span class="rt">A+topk</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">B+topk</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">C+topk</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">D+topk</span></div>
+      <div class="flow-arrow" style="grid-column:1/-1;color:#4fc3f7;">↓ CANN dispatch (路由+通信一体) ↓</div>
+      <div class="rank-box cann-box r0">R0<br><span class="rt">收到 E0 token</span></div>
+      <div class="rank-box cann-box r1">R1<br><span class="rt">收到 E1 token</span></div>
+      <div class="rank-box cann-box r2">R2<br><span class="rt">收到 E2 token</span></div>
+      <div class="rank-box cann-box r3">R3<br><span class="rt">收到 E3 token</span></div>
+      <div class="flow-arrow" style="grid-column:1/-1;color:#b388ff;">↓ 独立计算 GMM ↓</div>
+      <div class="flow-arrow" style="grid-column:1/-1;color:#4fc3f7;">↓ CANN combine (通信+加权一体) ↓</div>
+      <div class="rank-box r0">R0<br><span class="rt">结果 A</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">结果 B</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">结果 C</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">结果 D</span></div>
+    </div>
+    <div class="rank-note">通信算子自带路由，省 permute</div>
+  </div>
+
+  <!-- FusedMC2 -->
+  <div class="rank-card">
+    <div class="rank-card-title" style="color:#ff8a65;">FusedMC2</div>
+    <div class="rank-diagram">
+      <div class="rank-box r0">R0<br><span class="rt">A+topk</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">B+topk</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">C+topk</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">D+topk</span></div>
+      <div class="flow-arrow" style="grid-column:1/-1;color:#ff8a65;">↓ 单 kernel: dispatch+计算+combine ↓</div>
+      <div class="rank-box fused-box r0">R0<br><span class="rt">结果 A</span></div>
+      <div class="rank-box fused-box r1">R1<br><span class="rt">结果 B</span></div>
+      <div class="rank-box fused-box r2">R2<br><span class="rt">结果 C</span></div>
+      <div class="rank-box fused-box r3">R3<br><span class="rt">结果 D</span></div>
+    </div>
+    <div class="rank-note">中间结果不落 HBM，一个 op 搞定</div>
+  </div>
+
+  <!-- MegaMoe -->
+  <div class="rank-card" style="border-color:#5a2a2a;">
+    <div class="rank-card-title" style="color:#ff6b6b;">MegaMoe</div>
+    <div class="rank-diagram">
+      <div class="rank-box r0">R0<br><span class="rt">A+topk</span></div>
+      <div class="rank-box r1">R1<br><span class="rt">B+topk</span></div>
+      <div class="rank-box r2">R2<br><span class="rt">C+topk</span></div>
+      <div class="rank-box r3">R3<br><span class="rt">D+topk</span></div>
+      <div class="flow-arrow" style="grid-column:1/-1;color:#ff6b6b;">↓ 单 kernel: 全部+shared expert ↓</div>
+      <div class="rank-box megamoe-box r0">R0<br><span class="rt">结果 A<br>(含 shared)</span></div>
+      <div class="rank-box megamoe-box r1">R1<br><span class="rt">结果 B<br>(含 shared)</span></div>
+      <div class="rank-box megamoe-box r2">R2<br><span class="rt">结果 C<br>(含 shared)</span></div>
+      <div class="rank-box megamoe-box r3">R3<br><span class="rt">结果 D<br>(含 shared)</span></div>
+    </div>
+    <div class="rank-note">连共享专家都在里面，上层不用再算</div>
+  </div>
+</div>
+
+<!-- Diagram 3: Traffic vs Fusion -->
+<h3 style="margin-top:28px;">图 C：通信量 vs 融合度象限图</h3>
+<div class="desc">横轴=通算融合度（越右越融合），纵轴=通信效率（越高通信开销越小）。直观展示各方案的定位。</div>
+
+<div class="quadrant-chart">
+  <div class="quad-y-label">通信效率 ↑</div>
+  <div class="quad-plot">
+    <!-- grid lines -->
+    <div class="quad-grid-h" style="bottom:25%;"></div>
+    <div class="quad-grid-h" style="bottom:50%;"></div>
+    <div class="quad-grid-h" style="bottom:75%;"></div>
+    <div class="quad-grid-v" style="left:25%;"></div>
+    <div class="quad-grid-v" style="left:50%;"></div>
+    <div class="quad-grid-v" style="left:75%;"></div>
+
+    <!-- AllGather: low fusion, low efficiency -->
+    <div class="quad-dot" style="left:10%; bottom:20%; border-color:#a5c261;">
+      <span class="quad-dot-label" style="color:#a5c261;">AllGather</span>
+    </div>
+    <!-- All2All: low fusion, medium efficiency -->
+    <div class="quad-dot" style="left:25%; bottom:45%; border-color:#8aab51;">
+      <span class="quad-dot-label" style="color:#8aab51;">All2All</span>
+    </div>
+    <!-- MC2: medium fusion, medium-high efficiency -->
+    <div class="quad-dot" style="left:48%; bottom:60%; border-color:#b8d266;">
+      <span class="quad-dot-label" style="color:#b8d266;">MC2</span>
+    </div>
+    <!-- FusedMC2: high fusion, high efficiency -->
+    <div class="quad-dot" style="left:70%; bottom:75%; border-color:#ff8a65;">
+      <span class="quad-dot-label" style="color:#ff8a65;">FusedMC2</span>
+    </div>
+    <!-- MegaMoe: max fusion, highest efficiency -->
+    <div class="quad-dot" style="left:90%; bottom:88%; border-color:#ff6b6b;">
+      <span class="quad-dot-label" style="color:#ff6b6b;">MegaMoe</span>
+    </div>
+
+    <div class="quad-axis-x-label">通算融合度 →</div>
+  </div>
+</div>
+<div class="desc" style="margin-top:8px;font-size:11px;">
+  All2All 通信效率高于 AllGather（精准交换 vs 全量聚合），但两者融合度都低。MC2 开始融合路由与通信。FusedMC2 和 MegaMoe 在融合度和通信效率上都达到最高，因为通信已完全内嵌在计算 kernel 中。
+</div>
+
+<!-- Diagram D: All2All vs All2AllV -->
+<h3 style="margin-top:28px;">图 D：All2All vs All2AllV — 等分切分 vs 变长切分</h3>
+<div class="desc">
+  All2AllV 是 All2All 的变长版本（V = variable splits）：每对 rank 之间的收发长度可以不同。MoE 的 token→expert 路由结果是动态不均匀的，所以 vllm-ascend 的 ALLTOALL 路径实际用的是 All2AllV。每个小方块代表一份 token。
+</div>
+<div class="a2a-compare">
+  <div class="a2a-panel">
+    <div class="a2a-title" style="color:#8b90a0;">All2All（等分切分）</div>
+    <div class="a2a-row">
+      <span class="a2a-src">R0</span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R0</span><span class="a2a-unit d0"></span><span class="a2a-unit d0"></span></span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R1</span><span class="a2a-unit d1"></span><span class="a2a-unit d1"></span></span>
+    </div>
+    <div class="a2a-row">
+      <span class="a2a-src">R1</span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R0</span><span class="a2a-unit d0"></span><span class="a2a-unit d0"></span></span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R1</span><span class="a2a-unit d1"></span><span class="a2a-unit d1"></span></span>
+    </div>
+    <div class="a2a-note">每对 rank 之间收发量固定相等。路由不均时必须 padding 补齐到最大长度，浪费带宽和显存。</div>
+  </div>
+  <div class="a2a-panel" style="border-color:#3d5a1a;">
+    <div class="a2a-title" style="color:#8aab51;">All2AllV（变长切分）← vllm-ascend 实际使用</div>
+    <div class="a2a-row">
+      <span class="a2a-src">R0</span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R0</span><span class="a2a-unit d0"></span><span class="a2a-unit d0"></span><span class="a2a-unit d0"></span></span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R1</span><span class="a2a-unit d1"></span></span>
+    </div>
+    <div class="a2a-row">
+      <span class="a2a-src">R1</span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R0</span><span class="a2a-empty">0（不发）</span></span>
+      <span class="a2a-chunk"><span class="a2a-dest">→R1</span><span class="a2a-unit d1"></span><span class="a2a-unit d1"></span></span>
+    </div>
+    <div class="a2a-note">收发长度由路由统计决定：<code>histc(topk_ids)</code> 算出 input_splits / output_splits，按需发送，可以为 0，无需 padding。</div>
+  </div>
+</div>
+<div class="note">
+  <strong>代码链路：</strong><code>TokenDispatcherWithAll2AllV._preprocess()</code> 统计每 expert 的 token 数得到 splits → <code>moe_utils.async_all_to_all()</code> 调 <code>dist.all_to_all_single(output_split_sizes, input_split_sizes)</code> → HCCL alltoallv。splits 为 None 时才退化为等分 All2All。dispatch 和 combine 各走一次。
+</div>
+
+</div>
+
+<!-- Data Flow Diagrams -->
+<div class="section">
+<h2>各方案数据流详解</h2>
+<div class="desc">以 4 个 EP rank（Rank 0-3）处理 token 为例，展示每种方案的完整数据流。绿色块=通信操作，紫色块=计算操作，橙色块=融合操作，蓝色块=CANN 单算子。</div>
+
+<div class="flow-container">
+
+<!-- 1. AllGather -->
+<div class="flow-card">
+  <div class="flow-card-title" style="color:#a5c261;">1. AllGather</div>
+  <div class="flow-card-sub">MoECommType.ALLGATHER | EP=1 或默认 fallback</div>
+
+  <div class="step-box color-prepare">
+    <span class="rank-label">每个 Rank</span>：本地 token (N_local)
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comm">
+    DP AllGather<br><span class="token-label">聚合全部 token → N_global</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    <code>npu_moe_init_routing</code><br>按 topk_ids 排序<br>筛选本地 expert 范围
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    GMM1 (gate+up)<br>→ Activation → GMM2 (down)
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    <code>npu_moe_token_unpermute</code><br>按权重还原 token 顺序
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comm">
+    DP ReduceScatter<br><span class="token-label">各 rank 取回自己的 token</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">输出: N_local tokens</div>
+
+  <div class="flow-detail">
+    <strong>通信次数：</strong>2次（AG + RS）<br>
+    <strong>特点：</strong>每个 rank 看到全部 token，但只计算本地 expert。<br>
+    <strong>适用：</strong>EP=1, TP 并行, 或作为高 token 数时的 fallback。<br>
+    <span class="code-ref">prepare_finalize.py: PrepareAndFinalizeWithAllGather</span><br>
+    <span class="code-ref">token_dispatcher.py: TokenDispatcherWithAllGather</span>
+  </div>
+</div>
+
+<!-- 2. All2All -->
+<div class="flow-card">
+  <div class="flow-card-title" style="color:#8aab51;">2. All2All</div>
+  <div class="flow-card-sub">MoECommType.ALLTOALL | 高 token 数 fallback / LoRA 场景</div>
+
+  <div class="step-box color-prepare">
+    <span class="rank-label">每个 Rank</span>：本地 token + topk_ids
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    <code>npu_moe_token_permute</code><br>按 expert 排序 token<br>计算 input_splits/output_splits
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comm">
+    AllToAllV #1<br><span class="token-label">发送：本地→各 rank 的 token<br>接收：各 rank→本地 expert 的 token</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    <code>npu_moe_init_routing_v2</code><br>按 local expert 重排
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    GMM1 → Activation → GMM2<br><span class="token-label">只处理本地 expert 的 token</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    <code>npu_moe_token_unpermute</code><br>按 expert 还原
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comm">
+    AllToAllV #2<br><span class="token-label">发送：计算结果回到原 rank<br>接收：本地 token 的结果</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    <code>npu_moe_token_unpermute</code><br>加权合并 topk 结果
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">输出: N_local tokens</div>
+
+  <div class="flow-detail">
+    <strong>通信次数：</strong>2次 AllToAllV<br>
+    <strong>特点：</strong>精准点对点交换，只传必要 token；有两次 permute/unpermute 开销。<br>
+    <strong>适用：</strong>token 数超过 MC2 容量(512/rank)时 fallback；LoRA 场景必须用此方案。<br>
+    <span class="code-ref">token_dispatcher.py: TokenDispatcherWithAll2AllV</span><br>
+    <span class="code-ref">prepare_finalize.py: PrepareAndFinalizeWithAll2All</span><br>
+    <span class="code-ref">moe_utils.py: async_all_to_all (all_to_all_single + splits)</span>
+  </div>
+</div>
+
+<!-- 3. MC2 -->
+<div class="flow-card">
+  <div class="flow-card-title" style="color:#b8d266;">3. MC2</div>
+  <div class="flow-card-sub">MoECommType.MC2 | EP>1 且 token≤512/rank</div>
+
+  <div class="step-box color-prepare">
+    <span class="rank-label">每个 Rank</span>：本地 token + topk_ids + mc2_mask
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">
+    Pad 到 DP 对齐长度<br>TP split 取本 rank 切片
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-cann">
+    <code>npu_moe_distribute_dispatch_v2</code><br>
+    <span class="tag tag-cann">CANN融合</span><br>
+    <span class="token-label">routing + 通信 + mask → 一个 kernel<br>输出：expand_x (已按expert排好)</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comp">
+    GMM1 → Activation → GMM2<br><span class="token-label">独立计算阶段</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-cann">
+    <code>npu_moe_distribute_combine_v2</code><br>
+    <span class="tag tag-cann">CANN融合</span><br>
+    <span class="token-label">通信 + topk加权合并 → 一个 kernel<br>输出：还原后的本地 token</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comm">
+    AllGather (TP) → Unpad<br><span class="token-label">TP rank 间聚合</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">输出: N_local tokens</div>
+
+  <div class="flow-detail">
+    <strong>通信次数：</strong>2次 CANN 融合通信算子（dispatch+combine）<br>
+    <strong>特点：</strong>routing 与通信在 kernel 内融合，省去 host-side permute；MLP 计算仍独立。<br>
+    <strong>限制：</strong>每 rank 最多 512 token（<code>_MC2_TOKENS_PER_RANK_LIMIT</code>）。<br>
+    <span class="code-ref">token_dispatcher.py: TokenDispatcherWithMC2</span><br>
+    <span class="code-ref">moe_comm_method.py: MC2CommImpl</span>
+  </div>
+</div>
+
+<!-- 4. FusedMC2 -->
+<div class="flow-card">
+  <div class="flow-card-title" style="color:#ff8a65;">4. FusedMC2</div>
+  <div class="flow-card-sub">MoECommType.FUSED_MC2 | enable_fused_mc2=1, 非 MegaMoe 路径</div>
+
+  <div class="step-box color-prepare">
+    <span class="rank-label">每个 Rank</span>：本地 token + topk_ids + mc2_mask
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">
+    Pad → TP split<br><span class="token-label">同 MC2 prepare</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-fused" style="border-width:2px;">
+    <code>torch.ops._C_ascend.dispatch_ffn_combine</code><br>
+    <span class="tag tag-fused">单 kernel 全融合</span><br>
+    <span class="token-label" style="display:block;text-align:left;margin-top:6px;">
+      ┌ dispatch (MC2通信+路由)<br>
+      ├ GMM1 (gate+up projection)<br>
+      ├ activation (swiglu等)<br>
+      ├ GMM2 (down projection)<br>
+      └ combine (MC2通信+topk加权)<br>
+      <strong>全部在一个 C++ op 内完成</strong>
+    </span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comm">
+    AllGather (TP) → Unpad
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">输出: N_local tokens</div>
+
+  <div class="flow-detail">
+    <strong>通信次数：</strong>0次独立通信（MC2通信已融合在 kernel 内）<br>
+    <strong>特点：</strong>dispatch+计算+combine 全在一个 C++ op 内，中间结果不落 HBM，大幅减少访存。<br>
+    <strong>限制：</strong>每 rank 最多 512 token；不支持 LoRA。<br>
+    <span class="code-ref">moe_comm_method.py: FusedMC2CommImpl.fused_experts()</span><br>
+    <span class="code-ref">调用 torch.ops._C_ascend.dispatch_ffn_combine</span>
+  </div>
+</div>
+
+<!-- 5. MegaMoe -->
+<div class="flow-card" style="border-color:#5a2a2a;">
+  <div class="flow-card-title" style="color:#ff6b6b;">5. MegaMoe</div>
+  <div class="flow-card-sub">use_cann_megamoe()=True | A5/A3 硬件 + enable_fused_mc2=1</div>
+
+  <div class="step-box color-prepare">
+    <span class="rank-label">每个 Rank</span>：本地 token + topk_ids + topk_weights
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">
+    Pad → TP split<br><span class="token-label">同 MC2 prepare</span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-cann" style="border:2px solid #4fc3f7;">
+    <code>self.mega_moe()</code><br>
+    <span class="tag tag-cann" style="background:#1a3a4a;">CANN MegaMoe</span><br>
+    <span class="token-label" style="display:block;text-align:left;margin-top:6px;">
+      ┌ MC2 dispatch (通信+路由)<br>
+      ├ Routed GMM1 + activation + GMM2<br>
+      ├ MC2 combine (通信+加权)<br>
+      ├ <strong>Shared Expert GMM1+act+GMM2</strong><br>
+      ├ topk 权重缩放(fold routed_scaling)<br>
+      ├ 量化/反量化(按需)<br>
+      └ 输出 = routed + shared 组合结果<br>
+      <strong>一个 CANN 算子完成全部</strong>
+    </span>
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-comm">
+    AllGather (TP) → Unpad
+  </div>
+  <div class="arrow-down">↓</div>
+  <div class="step-box color-prepare">输出: N_local tokens<br><span class="token-label">(已含 shared expert 结果)</span></div>
+
+  <div class="flow-detail">
+    <strong>通信次数：</strong>0次独立通信（全在 MegaMoe 内）<br>
+    <strong>特点：</strong>终极融合——路由专家+共享专家+通信+量化+加权全在一个算子。上层无需再跑 shared expert forward。<br>
+    <strong>条件：</strong>需 CANN_MEGAMOE 硬件支持(A5/A3), EP≤64, 非 LoRA, enable_expert_parallel=True。<br>
+    <strong>容量：</strong>每 rank 最多 16384 token（<code>_MEGA_MOE_TOKENS_PER_RANK_LIMIT</code>）。<br>
+    <span class="code-ref">moe_comm_method.py: FusedMC2CommImpl._apply_cann_mega_moe()</span><br>
+    <span class="code-ref">mega_moe_context.py: symm_buffer 管理</span>
+  </div>
+</div>
+
+</div>
+</div>
+
+<!-- Selection Logic -->
+<div class="section">
+<h2>选择逻辑（代码中的自动决策）</h2>
+<div class="desc">
+  <code>select_moe_comm_method()</code> 函数根据硬件策略、并行配置、token 数量自动选择最优方案。决策优先级从高到低：
+</div>
+
+<table class="dim-table">
+<tr>
+  <th style="width:180px">条件</th>
+  <th style="width:140px">选中方案</th>
+  <th>说明</th>
+</tr>
+<tr>
+  <td>EP=1 或 world_size=1</td>
+  <td>ALLGATHER</td>
+  <td>无专家并行时，只能 AllGather</td>
+</tr>
+<tr>
+  <td>LoRA + EP</td>
+  <td>ALLTOALL</td>
+  <td>LoRA 无法 patch FusedMC2/mega_moe 的单 C++ op</td>
+</tr>
+<tr>
+  <td>use_cann_megamoe()=True</td>
+  <td>FUSED_MC2 (MegaMoe路径)</td>
+  <td>硬件支持 + enable_fused_mc2=1 + EP并行 + 非LoRA</td>
+</tr>
+<tr>
+  <td>enable_fused_mc2=1 且 EP≤32</td>
+  <td>FUSED_MC2 (dispatch_ffn_combine路径)</td>
+  <td>非 MegaMoe 硬件时的 fused 路径</td>
+</tr>
+<tr>
+  <td>token≤512/rank 且 EP>1</td>
+  <td>MC2</td>
+  <td>标准 MC2 通信+独立计算</td>
+</tr>
+<tr>
+  <td>token>512/rank 或 EP<num_experts_per_tok</td>
+  <td>ALLTOALL / ALLGATHER</td>
+  <td>超出 MC2 容量时回退到标准通信原语</td>
+</tr>
+</table>
+
+<div class="note">
+  <strong>三种硬件策略 (MoECommPolicy)：</strong><br>
+  • <code>CAPACITY_AND_EXPERT_DENSITY</code>：基于容量+专家密度选 MC2/ALLGATHER<br>
+  • <code>FUSED_OR_CAPACITY</code>：优先 FUSED_MC2，否则 MC2，再否则 ALLTOALL<br>
+  • <code>CAPACITY_AND_WORLD_SIZE</code>：基于容量+世界大小选 MC2/ALLTOALL/ALLGATHER<br>
+  不同硬件 profile 预置不同策略，A5 倾向 MegaMoe，A3 倾向 FusedMC2/MC2。
+</div>
+</div>
+
+<!-- Summary -->
+<div class="section">
+<h2>总结对比</h2>
+<table class="dim-table">
+<tr>
+  <th style="width:90px">方案</th>
+  <th style="width:80px">kernel 数</th>
+  <th style="width:80px">通信次数</th>
+  <th style="width:90px">token 限制</th>
+  <th style="width:100px">通算融合</th>
+  <th style="width:80px">Shared Expert</th>
+  <th>核心优势</th>
+</tr>
+<tr><td>AllGather</td><td>3+</td><td>2 (AG+RS)</td><td>无限制</td><td>无</td><td>独立计算</td><td>通用兼容，无 EP 要求</td></tr>
+<tr><td>All2All(V)</td><td>5+</td><td>2 (A2Av)</td><td>无限制</td><td>无</td><td>独立计算</td><td>变长精准通信，支持 LoRA</td></tr>
+<tr><td>MC2</td><td>3</td><td>2 (融合)</td><td>512/rank</td><td>路由+通信</td><td>独立计算</td><td>省 permute 开销，融合通信</td></tr>
+<tr><td>FusedMC2</td><td>1</td><td>0 (内嵌)</td><td>512/rank</td><td>通算全融合</td><td>独立计算</td><td>单 kernel，中间结果不落 HBM</td></tr>
+<tr><td>MegaMoe</td><td>1</td><td>0 (内嵌)</td><td>16384/rank</td><td>极致融合</td><td><strong>融合在内</strong></td><td>含 shared expert，容量大32x</td></tr>
+</table>
+</div>
+
+</body>
+</html>
+
