@@ -93,4 +93,17 @@
   
   
   
-</search>
+
+<!-- AUTO-SEARCH-START -->
+  <entry>
+    <title>vLLM-Ascend MoE 通算融合数据流分析</title>
+    <link href="/ai-infra/moe-fusion-dataflow.html"/>
+    <url>/ai-infra/moe-fusion-dataflow.html</url>
+    <content type="html"><![CDATA[<p>基于 vllm_ascend/ops/fused_moe/ 业务代码，分析 AllGather / All2AllV / MC2 / FusedMC2 / MegaMoe 五种方案的维度关系、融合演进、数据流对比与自动选择逻辑。</p>]]></content>
+    <tags>
+      <tag>AI Infra</tag>
+    </tags>
+  </entry>
+<!-- AUTO-SEARCH-END -->
+  
+  </search>
