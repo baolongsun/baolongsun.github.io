@@ -50,10 +50,10 @@ li { font-size: 15px; color: #c8cde0; margin: 4px 0; }
 <ul>
 <li><strong>Attention</strong> ：让每个 token 去看上下文序列中的其他token进行耦合计算。它的计算复杂度一般随着序列长度呈平方级增长，一些诸如稀疏注意力、线性注意力，滑动窗口注意力对这块计算做了一些优化，可以降低整体的计算复杂度。</li>
 <li><strong>FFN：</strong> 每个token原地计算。一般是先升维、经过激活函数、然后再降维。它每 token 的计算量与序列长度无关；FFN又分为dense和MoE（Mixture of Experts）两类架构。</li>
-<li><img alt="Transformer vs MoE：左侧为稠密 decoder block（含标准 FFN），右侧为 MoE decoder block（Router + Top-K 专家）（图源：Daily Dose of Data Science）" src="assets/transformer-vs-moe.jpg" /></li>
+<li><img alt="Transformer vs MoE：左侧为稠密 decoder block（含标准 FFN），右侧为 MoE decoder block（Router + Top-K 专家）（图源：Daily Dose of Data Science）" src="assets/transformer-vs-moe.webp" /></li>
 </ul>
 <p>MoE 可以理解为多个 dense FFN 的并联，每个小 FFN 叫一个<strong>专家（Expert）</strong>，通过 <strong>Router（门控）</strong> 决定每个 token 路由到哪些专家上进行计算——只有被选中的少数专家参与这个 token 的计算。这样有很大的好处：<strong>总参数可以沿 scaling law 继续涨（更大容量、更多知识），而每 token 只激活 Top-K 个专家，推理计算量不随总参数线性增长</strong>。在保持scaling law提升的同时，保证模型推理性能不会随着线性增长，目前moe对于大模型的架构设计而言已经是标配了，看一个真实模型：DeepSeek-V3 的 MoE 层里，每个 token 的 FFN 输出由两部分组成：<strong>路由专家分支</strong>——门控 router 为每个 token 从 256 个路由专家中选 8 个，被选中的专家各自计算后按路由得分加权求和；<strong>共享专家分支</strong>——每个 token 都必须经过的共享专家，不经过路由。两部分相加得到最终 MoE 层输出。</p>
-<p><img alt="DeepSeek-V3 架构：MLA 注意力与含共享专家、路由专家的 DeepSeekMoE 前馈层（图源：DeepSeek-V3 Technical Report 图 2 · 中文解读配图）" src="assets/deepseek-v3-moe.jpg" /></p>
+<p><img alt="DeepSeek-V3 架构：MLA 注意力与含共享专家、路由专家的 DeepSeekMoE 前馈层（图源：DeepSeek-V3 Technical Report 图 2 · 中文解读配图）" src="assets/deepseek-v3-moe.webp" /></p>
 <p>那么专家权重是怎么分布到卡上的？是不是每张卡都存全部专家？</p>
 <h2>2. EP：专家太多一张卡放不下？那就分卡存放</h2>
 <h3>2.1 从单卡到多卡：Expert Parallelism</h3>
@@ -76,10 +76,10 @@ li { font-size: 15px; color: #c8cde0; margin: 4px 0; }
 <li><strong>Fused-MC2</strong>：更进一步，把中间的专家前馈计算（GEMM1 → SwiGLU → GEMM2）也搬进通信窗口——一张卡还在往别的卡发数据，另一张卡收到后已经可以开始算了，通算深度重叠。</li>
 <li><strong>Mega MoE</strong>：在 Fused-MC2 基础上再并入共享专家计算、FP8 量化和 TopK 选路等周边算子，把一个 MoE 层几乎压成一个融合大 kernel。</li>
 </ul>
-<p><img alt="1797315915569" src="assets/moe-backend-stages.jpg" /></p>
+<p><img alt="1797315915569" src="assets/moe-backend-stages.svg" /></p>
 <p>上图把五种后端的一个 MoE 层拆成了「阶段条」：绿色是独立通信算子，紫色是独立计算算子，蓝色是 CANN 融合通信算子（通信里顺带做路由或加权），橙红色是通算全融合 kernel。从上往下，阶段数从 AllGather 的 7 段、All2All 的 9 段，压到 MC2 的 5 段，最后 FusedMC2 和 MegaMoE 各只剩 1 段。不过阶段数不是唯一标尺：All2All 阶段最多，但每次通信只传需要的 token；AllGather 阶段居中，但每次都是全量 token。真正的收益来自两头——减少 kernel 启动和中间落盘，以及让通信与计算叠在一起。</p>
 <p>下面这幅图进一步画出每种后端下 token 在 rank 之间的具体流转。设 4 个 rank 各持一个专家（R0–R3 对应 E0–E3），初始时 R0 有 token A、R1 有 B、R2 有 C、R3 有 D：</p>
-<p><img alt="1797315902233" src="assets/rank-token-flow.jpg" /></p>
+<p><img alt="1797315902233" src="assets/rank-token-flow.svg" /></p>
 <ul>
 <li><strong>AllGather：全员拿全量</strong>。先把 A、B、C、D 全量聚合，每个 rank 都拿到全部 4 个 token，各自用本地专家把它们算一遍（R0 用 E0 算 A/B/C/D），最后把结果送回 token 的源 rank 做归约。好处是完全不用路由排序，坏处是通信量随 rank 数膨胀，所以只适合 EP size 小于 Top-K 的小规模场景。</li>
 <li><strong>All2All：只传需要的</strong>。R0 的 token A 路由到 E0 和 E3，E3 在 R3 上，于是 R0 只把 A 发给 R3，同时自己留下 A 算 E0；R0 收到的则是其他 rank 发来的、目的地是 E0 的 token。通信量正比于实际路由的 token 数，但为此要先 permute（按目的地重排）再点对点交换，算完还要 unpermute、第二次 all-to-all 把结果送回源 rank、再合并，所以阶段数反而最多（9 段）。</li>
@@ -91,7 +91,7 @@ li { font-size: 15px; color: #c8cde0; margin: 4px 0; }
 <h2>3. EPLB：热门专家忙碌，冷门专家少token处理，怎么办？</h2>
 <h3>3.1 问题：负载天生不均衡</h3>
 <p>Router 的选择由数据分布决定，不同的数据分布对于不同的专家有着独特的偏好分布，看图中第二块（Aux-Loss-Free，Layer 9）的第 25 列：同一位专家在数学文本这一行明显更深，在英文维基和 GitHub 两行较浅。色标上的 1 表示理想均分，4 表示这位专家承担了理想值的四倍。这是技术报告对两个 <strong>16B 实验模型</strong>在 Pile 测试集上的观测。</p>
-<p><img alt="16B 对照实验热力图：第 9、18 层在 Wikipedia、GitHub、DM Mathematics 上的专家相对负载（图源：DeepSeek-V3 Technical Report 图 9 · 中文解读配图）" src="assets/expert-load-heatmap.jpg" /></p>
+<p><img alt="16B 对照实验热力图：第 9、18 层在 Wikipedia、GitHub、DM Mathematics 上的专家相对负载（图源：DeepSeek-V3 Technical Report 图 9 · 中文解读配图）" src="assets/expert-load-heatmap.webp" /></p>
 <p><strong>而 MoE 这里存在着明显的木桶效应，每一步的耗时由最慢的那张卡决定</strong>。一张卡上的热门专家排长队，其他卡算完了也只能干等，这是 EPLB（Expert Parallelism Load Balancer）要解的题。</p>
 <h3>3.2 思路：给热门专家开分身，再定期重新排布</h3>
 <p>EPLB 的核心机制两句话：</p>

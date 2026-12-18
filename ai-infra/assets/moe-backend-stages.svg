@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 390" width="900" height="390">
+<rect width="900" height="390" fill="#0f1117"/>
+<text x="10" y="49.0" text-anchor="start" fill="#a5c261" font-size="14" font-weight="bold" font-family="sans-serif">AllGather</text>
+<rect x="100" y="10" width="100.0" height="70" rx="5" fill="#1a2a14" stroke="#3d5a1a" stroke-width="1.5"/>
+<text x="150.0" y="49.0" text-anchor="middle" fill="#a5c261" font-size="11" font-family="sans-serif">AllGather</text>
+<rect x="205.0" y="10" width="100.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="255.0" y="49.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">路由排序</text>
+<rect x="310.0" y="10" width="100.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="360.0" y="49.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">GMM1</text>
+<rect x="415.0" y="10" width="100.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="465.0" y="49.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">Act</text>
+<rect x="520.0" y="10" width="100.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="570.0" y="49.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">GMM2</text>
+<rect x="625.0" y="10" width="100.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="675.0" y="49.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">Unpermute</text>
+<rect x="730.0" y="10" width="100.0" height="70" rx="5" fill="#1a2a14" stroke="#3d5a1a" stroke-width="1.5"/>
+<text x="780.0" y="49.0" text-anchor="middle" fill="#a5c261" font-size="11" font-family="sans-serif">ReduceScatter</text>
+<text x="890" y="49.0" text-anchor="end" fill="#8b90a0" font-size="12" font-family="sans-serif">7 阶段</text>
+<text x="10" y="124.0" text-anchor="start" fill="#8aab51" font-size="14" font-weight="bold" font-family="sans-serif">All2All</text>
+<rect x="100" y="85" width="76.66666666666667" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="138.33333333333334" y="124.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">Permute</text>
+<rect x="181.66666666666669" y="85" width="76.66666666666667" height="70" rx="5" fill="#1a2a14" stroke="#3d5a1a" stroke-width="1.5"/>
+<text x="220.00000000000003" y="124.0" text-anchor="middle" fill="#a5c261" font-size="11" font-family="sans-serif">AllToAllV</text>
+<rect x="263.33333333333337" y="85" width="76.66666666666667" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="301.6666666666667" y="124.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">重排</text>
+<rect x="345.00000000000006" y="85" width="76.66666666666667" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="383.33333333333337" y="124.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">GMM1</text>
+<rect x="426.66666666666674" y="85" width="76.66666666666667" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="465.00000000000006" y="124.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">Act</text>
+<rect x="508.3333333333334" y="85" width="76.66666666666667" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="546.6666666666667" y="124.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">GMM2</text>
+<rect x="590.0000000000001" y="85" width="76.66666666666667" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="628.3333333333335" y="124.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">Unpermute</text>
+<rect x="671.6666666666667" y="85" width="76.66666666666667" height="70" rx="5" fill="#1a2a14" stroke="#3d5a1a" stroke-width="1.5"/>
+<text x="710.0000000000001" y="124.0" text-anchor="middle" fill="#a5c261" font-size="11" font-family="sans-serif">AllToAllV</text>
+<rect x="753.3333333333334" y="85" width="76.66666666666667" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="791.6666666666667" y="124.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">合并</text>
+<text x="890" y="124.0" text-anchor="end" fill="#8b90a0" font-size="12" font-family="sans-serif">9 阶段</text>
+<text x="10" y="199.0" text-anchor="start" fill="#b8d266" font-size="14" font-weight="bold" font-family="sans-serif">MC2</text>
+<rect x="100" y="160" width="142.0" height="70" rx="5" fill="#0d1f2d" stroke="#155570" stroke-width="1.5"/>
+<text x="171.0" y="199.0" text-anchor="middle" fill="#4fc3f7" font-size="11" font-family="sans-serif">dispatch</text>
+<rect x="247.0" y="160" width="142.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="318.0" y="199.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">GMM1</text>
+<rect x="394.0" y="160" width="142.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="465.0" y="199.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">Act</text>
+<rect x="541.0" y="160" width="142.0" height="70" rx="5" fill="#221a30" stroke="#3a2055" stroke-width="1.5"/>
+<text x="612.0" y="199.0" text-anchor="middle" fill="#b388ff" font-size="11" font-family="sans-serif">GMM2</text>
+<rect x="688.0" y="160" width="142.0" height="70" rx="5" fill="#0d1f2d" stroke="#155570" stroke-width="1.5"/>
+<text x="759.0" y="199.0" text-anchor="middle" fill="#4fc3f7" font-size="11" font-family="sans-serif">combine</text>
+<text x="890" y="199.0" text-anchor="end" fill="#8b90a0" font-size="12" font-family="sans-serif">5 阶段</text>
+<text x="10" y="274.0" text-anchor="start" fill="#ff8a65" font-size="14" font-weight="bold" font-family="sans-serif">FusedMC2</text>
+<rect x="100" y="235" width="730" height="70" rx="5" fill="#2a1a1a" stroke="#5a2a1a" stroke-width="1.5"/>
+<text x="465.0" y="265.0" text-anchor="middle" fill="#ff8a65" font-size="12" font-family="sans-serif">dispatch_ffn_combine</text>
+<text x="465.0" y="280.0" text-anchor="middle" fill="#ff8a65" font-size="9" font-family="sans-serif" opacity="0.7">全部融合</text>
+<text x="890" y="274.0" text-anchor="end" fill="#8b90a0" font-size="12" font-family="sans-serif">1 阶段</text>
+<text x="10" y="349.0" text-anchor="start" fill="#ff6b6b" font-size="14" font-weight="bold" font-family="sans-serif">MegaMoe</text>
+<rect x="100" y="310" width="730" height="70" rx="5" fill="#2d1a18" stroke="#5a1a1a" stroke-width="1.5"/>
+<text x="465.0" y="340.0" text-anchor="middle" fill="#ff6b6b" font-size="12" font-family="sans-serif">mega_moe</text>
+<text x="465.0" y="355.0" text-anchor="middle" fill="#ff6b6b" font-size="9" font-family="sans-serif" opacity="0.7">全部融合</text>
+<text x="890" y="349.0" text-anchor="end" fill="#8b90a0" font-size="12" font-family="sans-serif">1 阶段</text>
+</svg>
