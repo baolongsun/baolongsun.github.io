@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>从 MoE 到 EPLB，再到 DeepInfer：一条主线看懂大模型推理优化</title>
+<style>
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: #0f1117; color: #e0e0e0;
+  padding: 24px; min-width: 320px; max-width: 920px; margin: 0 auto;
+  line-height: 1.8;
+}
+h1 { font-size: 28px; color: #fff; margin: 32px 0 8px; line-height: 1.3; }
+h2 { font-size: 22px; color: #7eb8ff; margin: 36px 0 12px; border-bottom: 1px solid #2a2d3a; padding-bottom: 6px; }
+h3 { font-size: 18px; color: #c0c5d4; margin: 24px 0 8px; }
+h4 { font-size: 15px; color: #b0b5c4; margin: 16px 0 6px; }
+p { font-size: 15px; color: #c8cde0; margin: 10px 0; }
+strong { color: #fff; }
+a { color: #7eb8ff; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 13px; background: #1a1c24; color: #7eb8ff;
+  padding: 2px 6px; border-radius: 3px;
+}
+pre {
+  background: #0d0f15; border: 1px solid #1e2130;
+  border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 12px 0;
+}
+pre code { background: none; color: #c8cde0; padding: 0; font-size: 13px; }
+.highlight { background: #0d0f15; border-radius: 6px; padding: 14px 16px; margin: 12px 0; overflow-x: auto; }
+.highlight pre { border: none; padding: 0; margin: 0; }
+blockquote {
+  border-left: 3px solid #7eb8ff; background: #11131a;
+  padding: 10px 16px; margin: 14px 0; color: #9aa0b0; font-size: 14px;
+}
+blockquote p { margin: 4px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 14px 0; display: block; overflow-x: auto; }
+th { background: #1e2130; color: #7eb8ff; padding: 10px 14px; text-align: left; border: 1px solid #2a2d3a; font-weight: 600; }
+td { background: #161821; padding: 10px 14px; border: 1px solid #2a2d3a; color: #c0c5d4; }
+tr:hover td { background: #1c1f2a; }
+img { max-width: 100%; height: auto; border-radius: 8px; margin: 14px 0; border: 1px solid #2a2d3a; }
+hr { border: none; border-top: 1px solid #2a2d3a; margin: 28px 0; }
+ul, ol { margin: 10px 0; padding-left: 28px; }
+li { font-size: 15px; color: #c8cde0; margin: 4px 0; }
+.toc { background: #11131a; border: 1px solid #2a2d3a; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }
+.toc ul { list-style: none; padding-left: 16px; }
+.toc > ul { padding-left: 0; }
+.toc a { color: #8b90a0; font-size: 13px; }
+.toc a:hover { color: #7eb8ff; }
+.subtitle { color: #8b90a0; font-size: 14px; margin-bottom: 24px; }
+
+</style>
+</head>
+<body>
+
+<h1>从 MoE 到 EPLB，再到 DeepInfer：一条主线看懂大模型推理优化</h1>
+<div class="subtitle">探讨 MoE 稀疏计算 → EP 专家并行 → EPLB 负载均衡 → DeepInfer 系统级取舍</div>
+
+<div class="toc">
+<ul>
+<li><a href="#0">0. 开场：推理框架在解一道什么题？</a></li>
+<li><a href="#1-transformer">1. Transformer 常见模块</a></li>
+<li><a href="#2-ep">2. EP：专家太多一张卡放不下？那就分卡存放</a><ul>
+<li><a href="#21-expert-parallelism">2.1 从单卡到多卡：Expert Parallelism</a></li>
+</ul>
+</li>
+<li><a href="#3-eplbtoken">3. EPLB：热门专家忙碌，冷门专家少token处理，怎么办？</a><ul>
+<li><a href="#31">3.1 问题：负载天生不均衡</a></li>
+<li><a href="#32">3.2 思路：给热门专家开分身，再定期重新排布</a></li>
+<li><a href="#33">3.3 异步搬运：重排不能打断推理</a></li>
+<li><a href="#34-d2d">3.4 实际案例：D2D 传输计时指标与调优</a></li>
+</ul>
+</li>
+<li><a href="#4-deepinfer">4. DeepInfer 做了什么，我们能借鉴什么？</a><ul>
+<li><a href="#41-eplb">4.1 EPLB 参数与搬运机制对比</a></li>
+</ul>
+</li>
+<li><a href="#5">5. 收束：优化的尽头是「系统观」</a></li>
+<li><a href="#_1">参考资料</a></li>
+</ul>
+</div>
+
+
+<h1 id="moe-eplb-deepinfer">从 MoE 到 EPLB，再到 DeepInfer：一条主线看懂大模型推理优化</h1>
+<h2 id="0">0. 开场：推理框架在解一道什么题？</h2>
+<p>模型定义了能力的上限，而<strong>把能力以合理成本卖给海量用户</strong>，是推理框架要解的题。</p>
+<p>DeepSeek 在开源 DeepInfer 时给出了两组官方数字：单个集群每天服务  <strong>155 万亿 token</strong> ；按低谷时段定价折算，每加速卡小时收入约  <strong>$17.6（Ascend 950DT）/ $47.5（NVIDIA SM100）</strong> 。推理是一门按卡时计费的生意，吞吐每提一个百分点都是真金白银。支撑这些数字的，是一条环环相扣的优化链。从底算子，到推理框架，集群调度都是分析问题不同的考虑角度，本文主要从框架角度来考虑eplb这个特性的重要意义，为了铺垫，我们先从 Transformer 的两个重要模块说起。</p>
+<hr />
+<h2 id="1-transformer">1. Transformer 常见模块</h2>
+<p>主流 Transformer 中每一层有两个重要模块：</p>
+<ul>
+<li><strong>Attention</strong> ：让每个 token 去看上下文序列中的其他token进行耦合计算。它的计算复杂度一般随着序列长度呈平方级增长，一些诸如稀疏注意力、线性注意力，滑动窗口注意力对这块计算做了一些优化，可以降低整体的计算复杂度。</li>
+<li><strong>FFN：</strong> 每个token原地计算。一般是先升维、经过激活函数、然后再降维。它每 token 的计算量与序列长度无关；FFN又分为dense和MoE（Mixture of Experts）两类架构。</li>
+<li><img alt="Transformer vs MoE：左侧为稠密 decoder block（含标准 FFN），右侧为 MoE decoder block（Router + Top-K 专家）（图源：Daily Dose of Data Science）" src="assets/transformer-vs-moe.png" /></li>
+</ul>
+<p>MoE 可以理解为多个 dense FFN 的并联，每个小 FFN 叫一个<strong>专家（Expert）</strong>，通过 <strong>Router（门控）</strong> 决定每个 token 路由到哪些专家上进行计算——只有被选中的少数专家参与这个 token 的计算。这样有很大的好处：<strong>总参数可以沿 scaling law 继续涨（更大容量、更多知识），而每 token 只激活 Top-K 个专家，推理计算量不随总参数线性增长</strong>。在保持scaling law提升的同时，保证模型推理性能不会随着线性增长，目前moe对于大模型的架构设计而言已经是标配了，看一个真实模型：DeepSeek-V3 的 MoE 层里，每个 token 的 FFN 输出由两部分组成：<strong>路由专家分支</strong>——门控 router 为每个 token 从 256 个路由专家中选 8 个，被选中的专家各自计算后按路由得分加权求和；<strong>共享专家分支</strong>——每个 token 都必须经过的共享专家，不经过路由。两部分相加得到最终 MoE 层输出。</p>
+<p><img alt="DeepSeek-V3 架构：MLA 注意力与含共享专家、路由专家的 DeepSeekMoE 前馈层（图源：DeepSeek-V3 Technical Report 图 2 · 中文解读配图）" src="assets/deepseek-v3-moe.webp" /></p>
+<p>那么专家权重是怎么分布到卡上的？是不是每张卡都存全部专家？</p>
+<h2 id="2-ep">2. EP：专家太多一张卡放不下？那就分卡存放</h2>
+<h3 id="21-expert-parallelism">2.1 从单卡到多卡：Expert Parallelism</h3>
+<p>单卡 MoE 有两个天花板：显存装不下全部专家权重；batch 不够大时矩阵乘法「吃不饱」。</p>
+<p><strong>专家并行（EP）</strong> 的思路很直白：把不同专家放到不同卡上。每张卡只驻留一部分专家，但服务<strong>所有</strong> token 中路由到专家的那部分。这样：</p>
+<ul>
+<li>每卡权重变小，省下的显存可以放更多 KV cache、撑更大 batch；</li>
+<li>每张卡上的专家矩阵乘法面对的是「全局 batch 里属于我的任务」，计算密度更高。</li>
+</ul>
+<p>代价是：<strong>token 得跨卡旅行</strong>。路由结果出来后，token 要被送到持有目标专家的卡上算完，再送回。这就是 EP 前向的两段通信：</p>
+<ul>
+<li><strong>Dispatch（分发）</strong>：通过卡间通信，把每个 token 发到它选中的专家所在的 rank；</li>
+<li><strong>Combine（回传）</strong>：专家算完后，再一次卡间通信把结果送回源 rank，按路由权重加权合并。</li>
+</ul>
+<p>一个 MoE 层的前向，naive 做法是把每件事拆成独立步骤串行执行：先跑 router 算出每个 token 该去哪个专家，再通过 dispatch 把 token 发到对应卡的专家上，然后在每张卡上跑专家的前馈——升维矩阵乘（GEMM1，也叫 gate_up）、过激活函数（SwiGLU）、降维矩阵乘（GEMM2，也叫 down），最后通过 combine 把结果送回源卡并按路由权重加权合并。算下来一个层至少 6 个独立步骤，每一步都有 kernel 启动和通信建链开销，步骤之间还要等数据到位，通算无法重叠。</p>
+<p>昇腾上的优化思路是把这些步骤逐步「焊」在一起，砍掉中间环节，让通信和计算重叠起来。按融合深度递进：</p>
+<ul>
+<li><strong>all-gather / all-to-all</strong>：解决 dispatch 和 combine 的基本通信。EP size 小于 Top-K 时用 all-gather 就够——每张卡需要收的 token 来源少，一把全收；大 EP 场景下 token 散落在很多卡上，all-to-all 点对点交换更高效。</li>
+<li><strong>MC2</strong>：把 router 的路由逻辑塞进 dispatch 通信算子内部——不再「先算路由、再发数据」，而是边算路由边发；combine 端同理，把加权合并融进通信收尾。通信和路由计算从此重叠。</li>
+<li><strong>Fused-MC2</strong>：更进一步，把中间的专家前馈计算（GEMM1 → SwiGLU → GEMM2）也搬进通信窗口——一张卡还在往别的卡发数据，另一张卡收到后已经可以开始算了，通算深度重叠。</li>
+<li><strong>Mega MoE</strong>：在 Fused-MC2 基础上再并入共享专家计算、FP8 量化和 TopK 选路等周边算子，把一个 MoE 层几乎压成一个融合大 kernel。</li>
+</ul>
+<p><img alt="1797315915569" src="assets/1797315915569.png" /></p>
+<p>上图把五种后端的一个 MoE 层拆成了「阶段条」：绿色是独立通信算子，紫色是独立计算算子，蓝色是 CANN 融合通信算子（通信里顺带做路由或加权），橙红色是通算全融合 kernel。从上往下，阶段数从 AllGather 的 7 段、All2All 的 9 段，压到 MC2 的 5 段，最后 FusedMC2 和 MegaMoE 各只剩 1 段。不过阶段数不是唯一标尺：All2All 阶段最多，但每次通信只传需要的 token；AllGather 阶段居中，但每次都是全量 token。真正的收益来自两头——减少 kernel 启动和中间落盘，以及让通信与计算叠在一起。</p>
+<p>下面这幅图进一步画出每种后端下 token 在 rank 之间的具体流转。设 4 个 rank 各持一个专家（R0–R3 对应 E0–E3），初始时 R0 有 token A、R1 有 B、R2 有 C、R3 有 D：</p>
+<p><img alt="1797315902233" src="assets/1797315902233.png" /></p>
+<ul>
+<li><strong>AllGather：全员拿全量</strong>。先把 A、B、C、D 全量聚合，每个 rank 都拿到全部 4 个 token，各自用本地专家把它们算一遍（R0 用 E0 算 A/B/C/D），最后把结果送回 token 的源 rank 做归约。好处是完全不用路由排序，坏处是通信量随 rank 数膨胀，所以只适合 EP size 小于 Top-K 的小规模场景。</li>
+<li><strong>All2All：只传需要的</strong>。R0 的 token A 路由到 E0 和 E3，E3 在 R3 上，于是 R0 只把 A 发给 R3，同时自己留下 A 算 E0；R0 收到的则是其他 rank 发来的、目的地是 E0 的 token。通信量正比于实际路由的 token 数，但为此要先 permute（按目的地重排）再点对点交换，算完还要 unpermute、第二次 all-to-all 把结果送回源 rank、再合并，所以阶段数反而最多（9 段）。</li>
+<li><strong>MC2：路由焊进通信</strong>。把「路由排序 + 通信」焊成一个 CANN dispatch 算子，「通信 + 加权合并」焊成一个 combine 算子，permute/unpermute 这些中间环节直接消失，阶段从 9 压到 5。dispatch 结束时 R0 手里就是「目的地为 E0 的 token」——路由已经在通信里顺手做完了。</li>
+<li><strong>FusedMC2：一个 kernel 全包</strong>。dispatch、GEMM1、Act、GEMM2、combine 全部塞进同一个 kernel，中间结果不落 HBM，通信和计算在 kernel 内部流水线式重叠。</li>
+<li><strong>MegaMoE：连共享专家也进来</strong>。在 FusedMC2 基础上把 shared expert、量化、topk 加权一并并入，共享专家在同一个 kernel 里算完，上层不用再为它单独发起一轮计算。</li>
+</ul>
+<p>从 AllGather 到 MegaMoE，本质是在「通信量」和「融合度」之间找平衡：AllGather 用全量通信换零路由开销，All2All 用精确交换把通信量降下来，MC2 之后则是在精确交换的基础上不断砍掉中间环节。</p>
+<h2 id="3-eplbtoken">3. EPLB：热门专家忙碌，冷门专家少token处理，怎么办？</h2>
+<h3 id="31">3.1 问题：负载天生不均衡</h3>
+<p>Router 的选择由数据分布决定，不同的数据分布对于不同的专家有着独特的偏好分布，看图中第二块（Aux-Loss-Free，Layer 9）的第 25 列：同一位专家在数学文本这一行明显更深，在英文维基和 GitHub 两行较浅。色标上的 1 表示理想均分，4 表示这位专家承担了理想值的四倍。这是技术报告对两个 <strong>16B 实验模型</strong>在 Pile 测试集上的观测。</p>
+<p><img alt="16B 对照实验热力图：第 9、18 层在 Wikipedia、GitHub、DM Mathematics 上的专家相对负载（图源：DeepSeek-V3 Technical Report 图 9 · 中文解读配图）" src="assets/expert-load-heatmap.webp" /></p>
+<p><strong>而 MoE 这里存在着明显的木桶效应，每一步的耗时由最慢的那张卡决定</strong>。一张卡上的热门专家排长队，其他卡算完了也只能干等，这是 EPLB（Expert Parallelism Load Balancer）要解的题。</p>
+<h3 id="32">3.2 思路：给热门专家开分身，再定期重新排布</h3>
+<p>EPLB 的核心机制两句话：</p>
+<ol>
+<li><strong>冗余专家（redundant experts）</strong>：在 <code>num_logical_experts</code> 之外，额外分配 <code>num_redundant_experts</code> 个物理槽位，用于托管热门专家的副本。路由时同一个逻辑专家可以被多个物理槽位接收，命中按副本数分流。</li>
+<li><strong>周期性重排</strong>：每 N 步统计各专家的负载热度（<code>expert_load_window</code>），用重排策略（默认策略或风险感知的 STAIR 策略）计算新的 <code>physical_to_logical_map</code>，决定哪些专家放在哪张卡、哪些专家需要副本。</li>
+</ol>
+<p><img alt="EPLB 重排与布局对比：收集负载 → 决定副本数 → 均匀放置 + 两卡三槽三种布局的峰均比变化" src="assets/eplb-placement-and-layouts.svg" /></p>
+<p><strong>峰均比 = 最忙卡命中数 ÷ 每卡平均命中数</strong>，越接近 1 越均衡——这正是代码中 <code>PlacementImbalance.mean_ratio</code> 的定义。注意布局 2：只给 A 开副本，A 的 50 次命中被分流，B 的 50 次仍全在卡 0；布局 3 给 A、B 都开副本并分到不同卡，两卡才各算 50 次。<strong>瓶颈往往不是「一个专家太热」，而是「两个热门专家挤在同一张卡」</strong>——STAIR 策略正是根据历史命中和风险预估（<code>expert_risk = mean + z_score * sqrt(variance)</code>），决定下一轮把谁放在一起、给谁留副本。</p>
+<p>这里还有一个容易被忽略的成本：<strong>副本不是白来的，每开一个副本就多占一个物理槽位（显存）</strong>。上图里 6 个物理槽位中有 2 个是冗余槽位，就是为副本预留的预算；布局 1 里这两个槽位被冷门专家 C、D 的副本占着，等于白付了两份显存却没换来均衡。所以 <code>num_redundant_experts</code> 是在「均衡收益」和「显存开销」之间做权衡，并不是越多越好。</p>
+<p>顺带说清搬运量：上图从布局 1 到布局 3，真正需要跨卡复制的只有 A、B 两份权重（都从 Rank 0 到 Rank 1）；Rank 0 上的 B 槽位改标为 B'、Rank 1 上的 D' 改标为 D，权重完全相同，只需改映射、不用搬数据。所以副本的搬运成本取决于副本离原专家有多远，这也是放置策略要考虑迁移约束的原因。</p>
+<p><strong>STAIR 是怎么算的？</strong> 一句话：不按平均负载排序，而按「风险分」排序——<code>risk = mean + z·√variance</code>，方差大（爱突发）的专家分数更高，优先给它们开副本，防的是下一步的峰值而不是上一步的均值。重排前有滞回门控：只有均衡度相对上次提交恶化超过 5%、或绝对均衡度低于 0.90 的层才进入重排，避免小波动引发反复搬运；重排后还有验收：预测的 mean 和 p95 峰均比都优于当前布局才接受，否则维持现状。</p>
+<p><img alt="STAIR 风险打分示意：X 均值低但波动大（风险 70），Y 均值高但平稳（风险 63），副本优先给 X" src="assets/eplb-stair.svg" /></p>
+<h3 id="33">3.3 异步搬运：重排不能打断推理</h3>
+<p>重排的难点在于：搬专家权重时，推理不能停。vllm-ascend 的异步 EPLB 把这件事做成了一个<strong>后台准备 + 前台提交</strong>的双线程协议：</p>
+<p><strong>后台线程</strong>（async worker）负责「搬运准备」：</p>
+<ol>
+<li><strong>收集负载</strong>：跨 EP rank 做 <code>all_reduce</code> 汇总各专家命中次数（<code>expert_load_window</code>）</li>
+<li><strong>规划新布局</strong>：调用 <code>policy.rebalance_experts()</code> 计算新的 <code>physical_to_logical_map</code>，输出 <code>PlacementPlan</code>（每张卡放哪些专家、每个专家从哪个卡的哪个槽位搬来）</li>
+<li><strong>D2D 权重搬运</strong>：按 <code>source_rank_ids</code> 和 <code>source_slot_ids</code>，通过 HIXL READ（或 Gloo P2P 回退）把专家权重从源卡读到目标卡的工作区缓冲</li>
+<li><strong>发布待提交结果</strong>（<code>pending_result</code>）：搬运完成后，后台线程把新布局和权重缓冲打包，等前台来取</li>
+</ol>
+<p><strong>前台线程</strong>（decode forward）负责「安全提交」：</p>
+<ol>
+<li><strong>decode 前向</strong>：正常用旧布局跑 batch</li>
+<li><strong>检查 pending</strong>：在两次 decode 步之间的安全边界，检查 <code>pending_result</code> 是否就绪（跨 rank 做 <code>all_reduce</code> 确认所有 rank 都准备好了）</li>
+<li><strong>提交新布局</strong>：安装权重、更新 <code>logical_to_physical_map</code>、调用 <code>refresh_expert_replica_routing_table()</code> 刷新路由表</li>
+<li><strong>回 consumed</strong>：通过 <code>consumed_event.record()</code> 通知后台线程工作区可以复用</li>
+</ol>
+<p><img alt="异步 EPLB 协议与单槽位三时刻：后台准备 D2D 搬运与前台 decode 交叠 + 旧布局 → 复制到工作区 → 提交新布局" src="assets/eplb-async-and-moments.svg" /></p>
+<p>为什么这么讲究？因为<strong>不同 rank 若用不同布局计算同一轮任务，路由就会把 token 发到错误的专家上</strong>——正确性事故。所以「异步」指的是准备工作与推理交叠，而不是各卡可以各自为政。提交是逐层的：第 1 层可能已用新布局，第 2 层仍按旧表接请求；但同一层内，所有 rank 必须同一轮切换。</p>
+<blockquote>
+<p>小结一下这条因果链：MoE 让计算稀疏 → EP 用通信换 batch 和显存 → 负载偏斜让 EP 出现短板 → EPLB 用冗余副本 + 周期重排把短板补齐 → 异步搬运让重排开销不阻塞推理。<strong>每一环都是上一环的代价催生的。</strong></p>
+</blockquote>
+<h3 id="34-d2d">3.4 实际案例：D2D 传输计时指标与调优</h3>
+<p>每次重平衡周期提交后，日志会输出两行：</p>
+<div class="highlight"><pre><span></span><code>(Worker_DP0_TP0_EP0 pid=4670) INFO 12-12 01:57:22 [patch_eplb.py:900] HIXL EPLB transfer: model=... rank=0 launch_ms=1983.452 background_transfer_ms=113.086 confirmation_ms=96.335 foreground_wait_ms=3.673 requests=198 bytes=16101556224 layers=40 migration_span_steps=478 migration_deferred_steps=438
+
+(Worker_DP0_TP0_EP0 pid=4670) INFO 12-12 01:57:22 [patch_eplb.py:722] Ascend async EPLB cycle committed: model=... mean=10.5441-&gt;2.2501 p95=13.3556-&gt;3.4995 changed_layers=40 rank_transfers=15106 cross_node_transfers=0
+</code></pre></div>
+
+<p>理解这些日志对于应用eplb，调优eplb具有关键意义</p>
+<p>第一行是传输计时，第二行是重排效果。逐字段解释：</p>
+<table>
+<thead>
+<tr>
+<th>日志字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>launch_ms</code></td>
+<td>CPU 侧发起 HIXL READ 请求的耗时。上例 1983 ms</td>
+</tr>
+<tr>
+<td><code>background_transfer_ms</code></td>
+<td>HIXL 链路上实际数据传输的时间。113 ms 传完 16.1 GB，有效带宽约 142 GB/s。</td>
+</tr>
+<tr>
+<td><code>confirmation_ms</code></td>
+<td>轮询确认所有传输完成的时间。</td>
+</tr>
+<tr>
+<td><code>foreground_wait_ms</code></td>
+<td>decode 前向被阻塞等待搬运完成的时间。理想值接近 0；上例 3.673 ms。</td>
+</tr>
+<tr>
+<td><code>requests</code></td>
+<td>HIXL 传输请求总数。198 / 40 层 ≈ 5 请求/层。</td>
+</tr>
+<tr>
+<td><code>bytes</code></td>
+<td>传输总字节数。约 16.1 GB，对应 40 层全部路由专家权重。</td>
+</tr>
+<tr>
+<td><code>migration_span_steps</code></td>
+<td><strong>从触发重排到提交成功，前台总共走的 decode 步数。</strong> 上例 478 步。</td>
+</tr>
+<tr>
+<td><code>migration_deferred_steps</code></td>
+<td><strong>前台发现搬运没完成而跳过提交的步数。</strong> 上例 438 步——478 步里 438 步在等。</td>
+</tr>
+<tr>
+<td><code>mean</code> / <code>p95</code></td>
+<td>重排前后的峰均比。上例 mean 从 10.54 降到 2.25，p95 从 13.36 降到 3.50。</td>
+</tr>
+<tr>
+<td><code>rank_transfers</code></td>
+<td>总共发生的 rank 间传输次数。</td>
+</tr>
+<tr>
+<td><code>cross_node_transfers</code></td>
+<td>跨节点传输次数。0 说明全是节点内搬运。</td>
+</tr>
+</tbody>
+</table>
+<p>我们设置的 <code>expert_rearrangement_step_interval</code> 是两次重排之间的步数预算；这段时间里除了搬运，还要留出 <code>window_size</code> 步让统计窗口重新填满（否则下一轮决策用的还是旧布局时期的数据），所以真正留给专家搬运的是 <code>interval - window_size</code>，而搬运实际消耗的步数是 <code>migration_span_steps</code>。上例 438/478 ≈ 92% 的 <code>migration_deferred_steps</code> 占比，直接反映了异步重叠的质量。这 438 步前台并没有卡死：decode 照常在跑，只是每步检查 <code>pending_result</code> 时发现搬运还没完成，就继续用旧布局提交。真正耗时的是后台线程：STAIR 策略在 CPU 上用 numpy 做风险预估和放置规划（<code>plan_rebalance</code>），这一步计算量大，通常要数秒到十余秒；规划完成后才是 HIXL READ 的 D2D 传输（上例 <code>launch_ms + background_transfer_ms + confirmation_ms</code> ≈ 2.2 秒）。也就是说，<strong><code>migration_deferred_steps</code> 绝大部分花在等后台策略计算完成，而不是等 D2D 传输</strong>。这也解释了为什么 <code>foreground_wait_ms</code> 只有 3.673 ms——前台每步只是发一次 <code>all_reduce</code> 确认就绪状态，并不等搬运完成，真正阻塞的时间极短。</p>
+<p>还有一层容易忽略的换算：<code>step_interval</code> 的单位是「步」，但真正的预算是墙钟时间。decode 每步每个序列只算一个 token，单步耗时比 prefill 短得多，同样一段墙钟时间换算成 decode 的步数会大得多，所以 decode 的 interval 通常要比 prefill 设得更大——DeepInfer 的 prefill 每 1,000 步重排、decode 每 10,000 步，除了搬运机制不同（见 4.1 节），也有这层「步数不能直接比较」的原因。反过来，把 prefill 的步数照搬给 decode，实际留给搬运的墙钟时间会被压缩一个数量级，<code>migration_span_steps</code> 很容易超过 interval。</p>
+<p>这个 <code>deferred</code> 占比高的现象说明：interval 的设置很有学问——设太小，策略计算还没跑完就触发下一轮，多轮重排叠加；设太大，负载变化后要等很久才重排，均衡响应慢。经验式 <code>step_interval ≈ window_size + 2 × MoE 层数</code> 给的是起点值，上线后需要根据日志里 <code>migration_span_steps</code> 的实际值动态修正。最理想的场景是 <code>step_interval = window_size + migration_span_steps</code>。</p>
+<p><strong>调优速查：</strong></p>
+<ol>
+<li><code>migration_span_steps</code> &gt; <code>expert_rearrangement_step_interval</code> → 时间预算不足，调大 interval 或减少搬运量</li>
+<li><code>migration_deferred_steps</code> / <code>migration_span_steps</code> 比值高 → 大部分步骤在等搬运，异步重叠几乎失效</li>
+<li><code>foreground_wait_ms</code> 持续增长 → decode 已被阻塞，需立即增大 interval</li>
+<li><code>launch_ms</code> &gt;&gt; <code>background_transfer_ms</code> → CPU 侧瓶颈，请求粒度太细</li>
+<li><code>background_transfer_ms</code> 大 → HIXL 带宽瓶颈，检查互联拓扑和内存对齐</li>
+<li><code>cross_node_transfers &gt; 0</code> → 有跨节点搬运（比节点内慢），检查放置策略是否优先节点内排布</li>
+</ol>
+<hr />
+<h2 id="4-deepinfer">4. DeepInfer 做了什么，我们能借鉴什么？</h2>
+<p>DeepInfer 是 DeepSeek 支撑 V4.1-Flash 大规模线上服务的推理框架，2026 年开源，脱胎于 vLLM，同时支持 NVIDIA SM100 和 <strong>Ascend 950</strong>。它展示了一套<strong>被 155 万亿 token/天验证过的系统级取舍</strong>。开源仓库目前只包含离线推理引擎；PD 分离、KV 存储集群、全局负载均衡等组件与内部基础设施耦合，尚未开源。下面的借鉴点来自开源代码对比与官方 Q&amp;A。</p>
+<h3 id="41-eplb">4.1 EPLB 参数与搬运机制对比</h3>
+<p>对于启动参数而言，DeepInfer 的 EPLB 参数配置（来自官方 Q&amp;A）：</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>每卡冗余专家</th>
+<th>统计窗口</th>
+<th>重排周期</th>
+<th>官方实测 moe_lb</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Prefill</td>
+<td>4</td>
+<td>100 步</td>
+<td>每 1,000 步</td>
+<td>1.045–1.074</td>
+</tr>
+<tr>
+<td>Decode</td>
+<td>1（EP64 取整后约 7 专家/卡，不含共享专家）</td>
+<td>1,000 步</td>
+<td>每 10,000 步</td>
+<td>1.090</td>
+</tr>
+</tbody>
+</table>
+<p>这里面一个重要启法是：<strong>prefill 和 decode 的 EPLB 参数应该不同</strong>（prefill 负载变化快、窗口短；decode 稳定、窗口长）</p>
+<p><strong>为什么 DeepInfer 的 decode 间隔高达 10,000 步，而昇腾上往往不会设置这么大？因为搬运机制根本不同。</strong></p>
+<p>DeepInfer 的搬运是<strong>同步</strong>的——搬运时 decode 必须停下来等，大间隔是为了把停顿摊薄到可忽略。而 vllm-ascend 在昇腾上的搬运是<strong>异步</strong>的——后台线程做 D2D 权重搬运（HIXL READ），前台 decode 照常跑旧布局，搬完后前台在安全边界提交新布局。</p>
+<p>从工程角度优化来看的话，有以下5点是可以迁移过来的</p>
+<p><strong>1. 统计采集融合进 device graph</strong></p>
+<p>DeepInfer 用一个 TileLang kernel（<code>update_eplb_step_tl</code>）完成「累计计数 → 写窗口 → 记录 token 总数 → 清零」四件事，decode 时随最后一个 MoE 层一起捕获进 device graph，零 CPU 开销。vllm-ascend 当前在 Python 层逐层 <code>record_load</code>，不在 graph 内。借鉴方向：把统计采集做成融合 kernel，进 graph 捕获。</p>
+<p><strong>2. 负载规划在 NPU 上用 TileLang kernel 跑</strong></p>
+<p>DeepInfer 的副本数决策（<code>eplb_replicate</code>）和放置规划（<code>eplb_batch_greedy</code>）都是 TileLang kernel 在 NPU 上跑，全程不搬数据到 CPU。vllm-ascend 的 STAIR 在 CPU 子进程里跑 numpy，算法更精细（协方差感知、迁移约束）但 CPU 规划是串行瓶颈。借鉴方向：把排序 + 贪心放置的热点路径向量化到 NPU kernel。</p>
+<p><strong>3. 节点内 shuffle 三步重叠</strong></p>
+<p>DeepInfer 把搬运拆成「远端读（专用 stream）+ 卡内拷贝 + 本地补齐」三条并行路径，远端读和卡内拷贝用不同 stream 重叠。vllm-ascend 走 HIXL READ 思路一致，但拆分粒度更粗。借鉴方向：显式拆分搬运计划为远端读和卡内拷贝两条并行路径。</p>
+<p><strong>4. 六维度均衡指标</strong></p>
+<p>DeepInfer 的日志（<code>_log_rearrangement_metrics</code>）暴露 6 个维度，最终对外用 <code>rank_balance = mean / peak_mean</code> 和 <code>logical_balance = mean / max</code> 两个比值。比 vllm-ascend 的 <code>mean_ratio</code>/<code>p95_ratio</code> 更丰富——<code>peak_rank_load</code>（极端值）和 <code>peak_physical_expert_load</code>（单卡单专家热点）能区分「某张卡太忙」还是「某个专家太热」。</p>
+<p><strong>5. Mega MoE 融合边界差异</strong></p>
+<p>vllm-ascend 已有 <code>deepgemm_mega_moe.py</code>，基本框架与 DeepInfer 对齐。但对比源码，DeepInfer 融合更深的 5 个细节：</p>
+<ul>
+<li><strong>gate 内嵌 EPLB 映射</strong>：<code>bf16_mega_gate</code> 直接接收 <code>to_physical_map</code>/<code>logical_count</code>，gate kernel 内部完成 logical→physical 映射；vllm-ascend 在 gate 之后单独调 <code>map_to_physical_for_ascend</code>，多一次 kernel launch</li>
+<li><strong>norm + FP8 量化融合进 sym_buffer</strong>：<code>fused_norm_cast_kwargs</code> 让 RMSNorm + per-token 量化直接输出到 <code>SymmBuffer.x</code>/<code>x_sf</code>，零拷贝；vllm-ascend 单独做 <code>npu_dynamic_mx_quant</code> 再 copy</li>
+<li><strong>SwiGLU 融合 topk 权重乘法</strong>：<code>swiglu_forward_and_per_token_cast</code> 接受 <code>topk_weights</code>，激活和加权一次完成；vllm-ascend 的 SwiGLU 不带这个参数，路由权重拖到 combine 才乘</li>
+<li><strong><code>fast_math=True</code></strong>：DeepInfer 启用了近似计算；vllm-ascend 没传</li>
+<li><strong><code>defer_epilogue=True</code></strong>：DeepInfer 在 dispatch/combine 里推迟 epilogue，让通信与计算更早重叠；vllm-ascend 的 MC2 路径没有这个选项</li>
+</ul>
+<hr />
+<h2 id="5">5. 收束：优化的尽头是「系统观」</h2>
+<p>回头看这条主线：</p>
+<ul>
+<li><strong>MoE</strong> 用稀疏换计算；</li>
+<li><strong>EP</strong> 用通信换 batch 与显存；</li>
+<li><strong>EPLB</strong> 用冗余和重排换均衡；</li>
+<li><strong>DeepInfer</strong> 告诉我们：当这些机制都就位后，真正的差距在<strong>系统级取舍</strong>——什么该融合、什么该分离、什么该异步、什么该用便宜的 SSD 换昂贵的 HBM。</li>
+</ul>
+<p>对在 Ascend 上做推理的读者来说，好消息是地基（MC2、异步 EPLB、STAIR、HIXL）在 vllm-ascend 里已经在了；DeepInfer 提供的是一张<strong>被生产流量验证过的「下一步该往哪走」的地图</strong>。与其逐行抄代码，不如先把它的取舍逻辑想清楚，再在自己的硬件上量出收益。</p>
+<p>愿大家都能在自己的集群上，把「最慢的那张卡」照顾得越来越好。</p>
+<hr />
+<h2 id="_1">参考资料</h2>
+<ol>
+<li>MoE → EP → EPLB 代码课程（vllm <code>05caae03</code> / vllm-ascend <code>6e3299ab</code> 固定基线，Qwen3.6-35B-A3B 单卡示例）</li>
+<li>《Dive-into-EPLB》：https://senjlearning.space/1-Theory/4-AI-Stack/05-System4AI/Parallelism/Dive-into-EPLB</li>
+<li>DeepInfer 仓库：https://github.com/deepseek-ai/DeepInfer （README 与 <code>doc/inference_deployment_qa.md</code>）</li>
+<li>DeepSeek V4.1 Flash 推理系统知乎博客：https://zhuanlan.zhihu.com/p/2095560295930508953</li>
+<li>DeepSeek-V3 Technical Report（EPLB 与推理系统原始出处）</li>
+<li>配套深挖篇：《DeepInfer 优化清单（源码证据版）》——逐模块源码核实的完整优化列表，含 EPLB 双实现对比（五个差异与三个迁移实验），单独成文发布（链接发布后补充）</li>
+<li>《从 MoE 热点到专家负载均衡：DeepInfer 与 vLLM-Ascend 技术分享》：https://hualimin.github.io/deepinfer-eplb-share/ （源码仓库 https://github.com/hualimin/deepinfer-eplb-share ；源码比对固定 DeepInfer <code>f894829c</code> / vLLM-Ascend fork <code>61993b9e</code>）</li>
+</ol>
+
+</body>
+</html>
