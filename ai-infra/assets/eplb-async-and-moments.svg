@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 860" font-family="system-ui, -apple-system, sans-serif">
+  <defs>
+    <style>
+      .bg-thread { fill: #f0f9ff; stroke: #bae6fd; stroke-width: 1; rx: 8; }
+      .bg-thread-2 { fill: #fefce8; stroke: #fde68a; stroke-width: 1; rx: 8; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.5; rx: 6; }
+      .box-bg { fill: #dbeafe; stroke: #3b82f6; stroke-width: 1.5; rx: 6; }
+      .box-fg { fill: #fef3c7; stroke: #f59e0b; stroke-width: 1.5; rx: 6; }
+      .box-commit { fill: #dcfce7; stroke: #22c55e; stroke-width: 1.5; rx: 6; }
+      .label { font-size: 12px; fill: #334155; }
+      .label-bold { font-size: 13px; fill: #0f172a; font-weight: 600; }
+      .label-small { font-size: 10px; fill: #64748b; }
+      .title { font-size: 16px; fill: #0f172a; font-weight: 700; }
+      .subtitle { font-size: 11px; fill: #64748b; }
+      .arrow-solid { stroke: #3b82f6; stroke-width: 2; fill: none; }
+      .arrow-dash { stroke: #f59e0b; stroke-width: 2; fill: none; stroke-dasharray: 6,3; }
+      .arrow-green { stroke: #22c55e; stroke-width: 2; fill: none; }
+      .time-label { font-size: 11px; fill: #64748b; font-style: italic; }
+    </style>
+    <marker id="arr-blue" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#3b82f6"/></marker>
+    <marker id="arr-orange" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#f59e0b"/></marker>
+    <marker id="arr-green" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#22c55e"/></marker>
+  </defs>
+
+  <text x="450" y="28" text-anchor="middle" class="title">异步 EPLB 协议：后台准备 + 前台提交</text>
+  <text x="450" y="48" text-anchor="middle" class="subtitle">准备工作与推理交叠，同一层内所有 rank 必须同一轮切换</text>
+
+  <!-- Background thread lane -->
+  <rect x="30" y="65" width="840" height="150" class="bg-thread"/>
+  <text x="45" y="85" class="label-bold" fill="#1e40af">后台线程 (async_worker)</text>
+
+  <!-- BG steps -->
+  <rect x="50" y="95" width="130" height="45" class="box"/>
+  <text x="115" y="113" text-anchor="middle" class="label-bold">收集负载</text>
+  <text x="115" y="130" text-anchor="middle" class="label-small">all_reduce(expert_load)</text>
+
+  <rect x="200" y="95" width="130" height="45" class="box"/>
+  <text x="265" y="113" text-anchor="middle" class="label-bold">规划新布局</text>
+  <text x="265" y="130" text-anchor="middle" class="label-small">policy.rebalance()</text>
+
+  <rect x="350" y="95" width="140" height="45" class="box-bg"/>
+  <text x="420" y="113" text-anchor="middle" class="label-bold" fill="#1e40af">D2D 权重搬运</text>
+  <text x="420" y="130" text-anchor="middle" class="label-small">HIXL READ / Gloo P2P</text>
+
+  <rect x="510" y="95" width="130" height="45" class="box-bg"/>
+  <text x="575" y="113" text-anchor="middle" class="label-bold" fill="#1e40af">发布 pending_result</text>
+  <text x="575" y="130" text-anchor="middle" class="label-small">等待前台确认</text>
+
+  <rect x="660" y="95" width="180" height="45" class="box"/>
+  <text x="750" y="113" text-anchor="middle" class="label-bold">收到 consumed → 复用工作区</text>
+  <text x="750" y="130" text-anchor="middle" class="label-small">consumed_event.wait()</text>
+
+  <!-- Arrows BG -->
+  <line x1="180" y1="118" x2="200" y2="118" class="arrow-solid" marker-end="url(#arr-blue)"/>
+  <line x1="330" y1="118" x2="350" y2="118" class="arrow-solid" marker-end="url(#arr-blue)"/>
+  <line x1="490" y1="118" x2="510" y2="118" class="arrow-solid" marker-end="url(#arr-blue)"/>
+  <line x1="640" y1="118" x2="660" y2="118" class="arrow-solid" marker-end="url(#arr-blue)"/>
+
+  <!-- Foreground thread lane -->
+  <rect x="30" y="240" width="840" height="150" class="bg-thread-2"/>
+  <text x="45" y="260" class="label-bold" fill="#92400e">前台线程 (decode forward)</text>
+
+  <!-- FG steps -->
+  <rect x="50" y="270" width="140" height="45" class="box-fg"/>
+  <text x="120" y="288" text-anchor="middle" class="label-bold">decode 前向</text>
+  <text x="120" y="305" text-anchor="middle" class="label-small">batch forward (旧布局)</text>
+
+  <rect x="210" y="270" width="130" height="45" class="box-fg"/>
+  <text x="275" y="288" text-anchor="middle" class="label-bold">检查 pending</text>
+  <text x="275" y="305" text-anchor="middle" class="label-small">all_reduce(ready?)</text>
+
+  <rect x="360" y="270" width="140" height="45" class="box-commit"/>
+  <text x="430" y="284" text-anchor="middle" class="label-bold">提交新布局</text>
+  <text x="430" y="298" text-anchor="middle" class="label-small">安装权重 + 刷新路由表</text>
+  <text x="430" y="310" text-anchor="middle" class="label-small">逐层提交</text>
+
+  <rect x="520" y="270" width="130" height="45" class="box-commit"/>
+  <text x="585" y="288" text-anchor="middle" class="label-bold">回 consumed</text>
+  <text x="585" y="305" text-anchor="middle" class="label-small">consumed_event.record()</text>
+
+  <rect x="670" y="270" width="140" height="45" class="box-fg"/>
+  <text x="740" y="288" text-anchor="middle" class="label-bold">decode 前向</text>
+  <text x="740" y="305" text-anchor="middle" class="label-small">batch forward (新布局)</text>
+
+  <!-- Arrows FG -->
+  <line x1="190" y1="293" x2="210" y2="293" class="arrow-solid" marker-end="url(#arr-blue)"/>
+  <line x1="340" y1="293" x2="360" y2="293" class="arrow-solid" marker-end="url(#arr-blue)"/>
+  <line x1="500" y1="293" x2="520" y2="293" class="arrow-solid" marker-end="url(#arr-blue)"/>
+  <line x1="650" y1="293" x2="670" y2="293" class="arrow-solid" marker-end="url(#arr-blue)"/>
+
+  <!-- Cross-lane arrows -->
+  <line x1="575" y1="140" x2="430" y2="270" class="arrow-dash" marker-end="url(#arr-orange)"/>
+  <text x="535" y="205" class="label-small" fill="#92400e" font-weight="600">pending_result 就绪</text>
+
+  <line x1="585" y1="315" x2="750" y2="140" class="arrow-green" marker-end="url(#arr-green)"/>
+  <text x="690" y="225" class="label-small" fill="#16a34a" font-weight="600">consumed 握手</text>
+
+  <!-- Overlap annotation -->
+  <rect x="350" y="95" width="160" height="45" fill="#3b82f6" fill-opacity="0.08" stroke="#3b82f6" stroke-width="0" rx="6"/>
+  <rect x="50" y="270" width="160" height="45" fill="#f59e0b" fill-opacity="0.08" stroke="#f59e0b" stroke-width="0" rx="6"/>
+  <text x="430" y="170" text-anchor="middle" class="label-small" fill="#1e40af">↑ D2D 传输与</text>
+  <text x="430" y="182" text-anchor="middle" class="label-small" fill="#1e40af">decode 重叠</text>
+
+  <!-- Bottom notes -->
+  <line x1="30" y1="410" x2="870" y2="410" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="450" y="432" text-anchor="middle" class="subtitle">提交是逐层的：第 1 层可用新布局时第 2 层仍按旧表接请求；同一层内所有 rank 同一轮切换</text>
+  <text x="450" y="450" text-anchor="middle" class="subtitle">代码对应：AscendEplbState._all_ranks_result_ready() → pending_result → consumed_event → AscendHixlEplbCommunicator.execute()</text>
+
+<g transform="translate(0,490)">
+
+  <defs>
+    <style>
+      .card-bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 8; }
+      .slot { fill: #ffffff; stroke: #94a3b8; stroke-width: 1; rx: 4; }
+      .slot-hot { fill: #fef3c7; stroke: #f59e0b; stroke-width: 2; rx: 4; }
+      .slot-buffer { fill: #e0e7ff; stroke: #6366f1; stroke-width: 1.5; stroke-dasharray: 5,3; rx: 4; }
+      .slot-replica { fill: #dbeafe; stroke: #3b82f6; stroke-width: 2; rx: 4; }
+      .label { font-size: 12px; fill: #334155; }
+      .label-bold { font-size: 13px; fill: #0f172a; font-weight: 600; }
+      .label-small { font-size: 11px; fill: #64748b; }
+      .title { font-size: 15px; fill: #0f172a; font-weight: 700; }
+      .t-label { font-size: 14px; fill: #3b82f6; font-weight: 700; }
+    </style>
+  </defs>
+
+  <text x="450" y="25" text-anchor="middle" class="title">单槽位三时刻：旧布局 → 复制到工作区 → 提交新布局</text>
+
+  <!-- T0 -->
+  <text x="150" y="55" text-anchor="middle" class="t-label">T0：旧布局</text>
+  <text x="150" y="73" text-anchor="middle" class="label-small">A 只在卡 0，路由到此结束</text>
+  <g transform="translate(30, 85)">
+    <rect x="0" y="0" width="240" height="55" class="card-bg"/>
+    <text x="10" y="18" class="label-bold">卡 0</text>
+    <rect x="55" y="8" width="55" height="35" class="slot-hot"/>
+    <text x="82" y="30" text-anchor="middle" class="label-bold" fill="#92400e">A</text>
+    <rect x="115" y="8" width="55" height="35" class="slot"/>
+    <text x="142" y="30" text-anchor="middle" class="label">B</text>
+    <rect x="175" y="8" width="55" height="35" class="slot"/>
+    <text x="202" y="30" text-anchor="middle" class="label">C</text>
+  </g>
+  <g transform="translate(30, 150)">
+    <rect x="0" y="0" width="240" height="55" class="card-bg"/>
+    <text x="10" y="18" class="label-bold">卡 1</text>
+    <rect x="55" y="8" width="55" height="35" class="slot"/>
+    <text x="82" y="30" text-anchor="middle" class="label">D</text>
+    <rect x="115" y="8" width="55" height="35" class="slot"/>
+    <text x="142" y="30" text-anchor="middle" class="label">E</text>
+    <rect x="175" y="8" width="55" height="35" class="slot"/>
+    <text x="202" y="30" text-anchor="middle" class="label">F</text>
+  </g>
+  <text x="150" y="230" text-anchor="middle" class="label-small">token→A 只能去卡 0</text>
+
+  <!-- T1 -->
+  <text x="450" y="55" text-anchor="middle" class="t-label">T1：复制到工作区</text>
+  <text x="450" y="73" text-anchor="middle" class="label-small">D2D READ 把 A 的权重拷到卡 1 工作区，但活跃槽仍为 D</text>
+  <g transform="translate(330, 85)">
+    <rect x="0" y="0" width="240" height="55" class="card-bg"/>
+    <text x="10" y="18" class="label-bold">卡 0</text>
+    <rect x="55" y="8" width="55" height="35" class="slot-hot"/>
+    <text x="82" y="30" text-anchor="middle" class="label-bold" fill="#92400e">A</text>
+    <rect x="115" y="8" width="55" height="35" class="slot"/>
+    <text x="142" y="30" text-anchor="middle" class="label">B</text>
+    <rect x="175" y="8" width="55" height="35" class="slot"/>
+    <text x="202" y="30" text-anchor="middle" class="label">C</text>
+  </g>
+  <g transform="translate(330, 150)">
+    <rect x="0" y="0" width="240" height="55" class="card-bg"/>
+    <text x="10" y="18" class="label-bold">卡 1</text>
+    <rect x="55" y="8" width="55" height="35" class="slot-buffer"/>
+    <text x="82" y="22" text-anchor="middle" class="label-small" fill="#4338ca">A(缓冲)</text>
+    <text x="82" y="36" text-anchor="middle" class="label-small" fill="#4338ca">READ中</text>
+    <rect x="115" y="8" width="55" height="35" class="slot"/>
+    <text x="142" y="30" text-anchor="middle" class="label">E</text>
+    <rect x="175" y="8" width="55" height="35" class="slot"/>
+    <text x="202" y="30" text-anchor="middle" class="label">F</text>
+  </g>
+  <!-- D2D arrow -->
+  <line x1="280" y1="115" x2="330" y2="165" stroke="#6366f1" stroke-width="2" stroke-dasharray="5,3" fill="none" marker-end="url(#d2d)"/>
+  <marker id="d2d" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#6366f1"/></marker>
+  <text x="450" y="230" text-anchor="middle" class="label-small">token→A 仍只去卡 0（卡 1 的 A 还未提交，路由表未更新）</text>
+
+  <!-- T2 -->
+  <text x="750" y="55" text-anchor="middle" class="t-label">T2：提交新布局</text>
+  <text x="750" y="73" text-anchor="middle" class="label-small">前台提交：刷新路由表，A 正式分流到两卡</text>
+  <g transform="translate(630, 85)">
+    <rect x="0" y="0" width="240" height="55" class="card-bg"/>
+    <text x="10" y="18" class="label-bold">卡 0</text>
+    <rect x="55" y="8" width="55" height="35" class="slot-hot"/>
+    <text x="82" y="30" text-anchor="middle" class="label-bold" fill="#92400e">A</text>
+    <rect x="115" y="8" width="55" height="35" class="slot"/>
+    <text x="142" y="30" text-anchor="middle" class="label">B</text>
+    <rect x="175" y="8" width="55" height="35" class="slot"/>
+    <text x="202" y="30" text-anchor="middle" class="label">C</text>
+  </g>
+  <g transform="translate(630, 150)">
+    <rect x="0" y="0" width="240" height="55" class="card-bg"/>
+    <text x="10" y="18" class="label-bold">卡 1</text>
+    <rect x="55" y="8" width="55" height="35" class="slot-replica"/>
+    <text x="82" y="30" text-anchor="middle" class="label-bold" fill="#1e40af">A'</text>
+    <rect x="115" y="8" width="55" height="35" class="slot"/>
+    <text x="142" y="30" text-anchor="middle" class="label">E</text>
+    <rect x="175" y="8" width="55" height="35" class="slot"/>
+    <text x="202" y="30" text-anchor="middle" class="label">F</text>
+  </g>
+  <text x="750" y="230" text-anchor="middle" class="label-small">token→A 分流：50% → 卡 0，50% → 卡 1</text>
+
+  <!-- Arrows between moments -->
+  <line x1="280" y1="115" x2="320" y2="115" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#ar)"/>
+  <line x1="580" y1="115" x2="620" y2="115" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#ar)"/>
+  <marker id="ar" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#64748b"/></marker>
+
+  <!-- Key insight -->
+  <line x1="30" y1="260" x2="870" y2="260" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="450" y="285" text-anchor="middle" class="label-bold">为什么 T1 不能直接路由？</text>
+  <text x="450" y="305" text-anchor="middle" class="label-small">T1 时路由表还指向旧布局，如果此时把 token 发到卡 1 的 A 缓冲区，会读到未完成传输的不完整权重 → 计算结果错误</text>
+  <text x="450" y="325" text-anchor="middle" class="label-small">必须等 HIXL READ 完成（confirmation_ms）+ 前台提交刷新路由表后，A 才能正式分流</text>
+  <text x="450" y="345" text-anchor="middle" class="label-small">代码对应：AscendHixlEplbCommunicator.execute() → _wait_for_transfers() → _confirm_all_ranks() → 前台 consumed_event.record()</text>
+
+</g>
+</svg>

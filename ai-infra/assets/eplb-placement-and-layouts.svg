@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" font-family="system-ui, -apple-system, sans-serif">
+  <defs>
+    <style>
+      .card-bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 8; }
+      .slot { fill: #ffffff; stroke: #94a3b8; stroke-width: 1; rx: 4; }
+      .slot-hot { fill: #fef3c7; stroke: #f59e0b; stroke-width: 2; rx: 4; }
+      .slot-cold { fill: #f1f5f9; stroke: #94a3b8; stroke-width: 1; rx: 4; }
+      .slot-replica { fill: #dbeafe; stroke: #3b82f6; stroke-width: 2; rx: 4; }
+      .label { font-size: 12px; fill: #334155; }
+      .label-bold { font-size: 13px; fill: #0f172a; font-weight: 600; }
+      .label-small { font-size: 10px; fill: #64748b; }
+      .title { font-size: 15px; fill: #0f172a; font-weight: 700; }
+      .subtitle { font-size: 11px; fill: #64748b; }
+      .ratio-bad { font-size: 16px; fill: #ef4444; font-weight: 700; }
+      .ratio-mid { font-size: 16px; fill: #f59e0b; font-weight: 700; }
+      .ratio-good { font-size: 16px; fill: #22c55e; font-weight: 700; }
+      .section-title { font-size: 13px; fill: #3b82f6; font-weight: 700; }
+    </style>
+  </defs>
+
+  <text x="480" y="24" text-anchor="middle" class="title">EPLB 重排：负载收集 → 副本决策 → 均匀放置</text>
+
+  <!-- Step 1: load collection -->
+  <text x="30" y="50" class="section-title">Step 1：收集负载热度</text>
+  <g transform="translate(30, 58)">
+    <text x="0" y="12" class="label">A</text>
+    <rect x="20" y="0" width="100" height="14" fill="#ef4444" rx="2"/>
+    <text x="130" y="12" class="label-small">96次</text>
+    <text x="0" y="30" class="label">B</text>
+    <rect x="20" y="18" width="80" height="14" fill="#f59e0b" rx="2"/>
+    <text x="110" y="30" class="label-small">72次</text>
+    <text x="0" y="48" class="label">C</text>
+    <rect x="20" y="36" width="30" height="14" fill="#84cc16" rx="2"/>
+    <text x="60" y="48" class="label-small">22次</text>
+    <text x="0" y="66" class="label">D</text>
+    <rect x="20" y="54" width="18" height="14" fill="#22c55e" rx="2"/>
+    <text x="48" y="66" class="label-small">12次</text>
+  </g>
+
+  <!-- Step 2: replica decision -->
+  <text x="220" y="50" class="section-title">Step 2：决定副本数</text>
+  <g transform="translate(220, 58)">
+    <rect x="0" y="0" width="180" height="22" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5" rx="4"/>
+    <text x="8" y="15" class="label">A x2 (48+48)</text>
+    <rect x="0" y="26" width="180" height="22" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5" rx="4"/>
+    <text x="8" y="41" class="label">B x2 (36+36)</text>
+    <rect x="0" y="52" width="180" height="22" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1" rx="4"/>
+    <text x="8" y="67" class="label">C x1 (22)</text>
+    <rect x="0" y="78" width="180" height="22" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1" rx="4"/>
+    <text x="8" y="93" class="label">D x1 (12)</text>
+  </g>
+
+  <!-- Step 3: placement -->
+  <text x="440" y="50" class="section-title">Step 3：均匀放置到各卡</text>
+  <g transform="translate(440, 58)">
+    <rect x="0" y="0" width="240" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold" style="font-size:11px">Rank 0</text>
+    <rect x="60" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="84" y="26" text-anchor="middle" class="label-bold" fill="#92400e">A</text>
+    <rect x="112" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="136" y="26" text-anchor="middle" class="label-bold" fill="#92400e">B</text>
+    <rect x="164" y="6" width="48" height="30" class="slot"/>
+    <text x="188" y="26" text-anchor="middle" class="label">C</text>
+    <text x="8" y="44" class="label-small">48+36+22=106</text>
+  </g>
+  <g transform="translate(440, 114)">
+    <rect x="0" y="0" width="240" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold" style="font-size:11px">Rank 1</text>
+    <rect x="60" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="84" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">A'</text>
+    <rect x="112" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="136" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">B'</text>
+    <rect x="164" y="6" width="48" height="30" class="slot"/>
+    <text x="188" y="26" text-anchor="middle" class="label">D</text>
+    <text x="8" y="44" class="label-small">48+36+12=96</text>
+  </g>
+  <text x="560" y="176" text-anchor="middle" class="label-small">6 个槽位全部用上 · 峰均比 ≈ 1.05</text>
+
+  <!-- Divider -->
+  <line x1="30" y1="185" x2="930" y2="185" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="480" y="205" text-anchor="middle" class="title">两卡三槽示例：4 个逻辑专家 + 2 个冗余槽位，50 个 token 每个都选 A、B（Top-2）</text>
+
+  <!-- Layout 1: Original -->
+  <text x="40" y="228" class="section-title">布局 1：原布局</text>
+  <text x="40" y="244" class="label-small">A、B 挤在卡 0，副本浪费在冷门专家上</text>
+  <g transform="translate(30, 252)">
+    <rect x="0" y="0" width="220" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold">卡 0</text>
+    <rect x="50" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="74" y="26" text-anchor="middle" class="label-bold" fill="#92400e">A=50</text>
+    <rect x="102" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="126" y="26" text-anchor="middle" class="label-bold" fill="#92400e">B=50</text>
+    <rect x="154" y="6" width="48" height="30" class="slot"/>
+    <text x="178" y="26" text-anchor="middle" class="label">C</text>
+  </g>
+  <g transform="translate(30, 308)">
+    <rect x="0" y="0" width="220" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold">卡 1</text>
+    <rect x="50" y="6" width="48" height="30" class="slot-cold"/>
+    <text x="74" y="26" text-anchor="middle" class="label">D</text>
+    <rect x="102" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="126" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">C'</text>
+    <rect x="154" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="178" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">D'</text>
+  </g>
+  <text x="140" y="380" text-anchor="middle" class="ratio-bad">峰均比 = 2.00</text>
+
+  <!-- Layout 2: Replicate A -->
+  <text x="340" y="228" class="section-title">布局 2：复制 A</text>
+  <text x="340" y="244" class="label-small">把 D' 换成 A 副本</text>
+  <g transform="translate(330, 252)">
+    <rect x="0" y="0" width="220" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold">卡 0</text>
+    <rect x="50" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="74" y="26" text-anchor="middle" class="label-bold" fill="#92400e">A=25</text>
+    <rect x="102" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="126" y="26" text-anchor="middle" class="label-bold" fill="#92400e">B=50</text>
+    <rect x="154" y="6" width="48" height="30" class="slot"/>
+    <text x="178" y="26" text-anchor="middle" class="label">C</text>
+  </g>
+  <g transform="translate(330, 308)">
+    <rect x="0" y="0" width="220" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold">卡 1</text>
+    <rect x="50" y="6" width="48" height="30" class="slot-cold"/>
+    <text x="74" y="26" text-anchor="middle" class="label">D</text>
+    <rect x="102" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="126" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">C'</text>
+    <rect x="154" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="178" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">A'=25</text>
+  </g>
+  <text x="440" y="380" text-anchor="middle" class="ratio-mid">峰均比 = 1.50</text>
+
+  <!-- Layout 3: Separate A and B -->
+  <text x="640" y="228" class="section-title">布局 3：分开 A、B</text>
+  <text x="640" y="244" class="label-small">A、B 各自带副本分到不同卡</text>
+  <g transform="translate(630, 252)">
+    <rect x="0" y="0" width="220" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold">卡 0</text>
+    <rect x="50" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="74" y="26" text-anchor="middle" class="label-bold" fill="#92400e">A=25</text>
+    <rect x="102" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="126" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">B'=25</text>
+    <rect x="154" y="6" width="48" height="30" class="slot"/>
+    <text x="178" y="26" text-anchor="middle" class="label">C</text>
+  </g>
+  <g transform="translate(630, 308)">
+    <rect x="0" y="0" width="220" height="48" class="card-bg"/>
+    <text x="8" y="16" class="label-bold">卡 1</text>
+    <rect x="50" y="6" width="48" height="30" class="slot-replica"/>
+    <text x="74" y="26" text-anchor="middle" class="label-bold" fill="#1e40af">A'=25</text>
+    <rect x="102" y="6" width="48" height="30" class="slot-hot"/>
+    <text x="126" y="26" text-anchor="middle" class="label-bold" fill="#92400e">B=25</text>
+    <rect x="154" y="6" width="48" height="30" class="slot-cold"/>
+    <text x="178" y="26" text-anchor="middle" class="label">D</text>
+  </g>
+  <text x="740" y="380" text-anchor="middle" class="ratio-good">峰均比 = 1.00</text>
+
+  <!-- Arrows between layouts -->
+  <line x1="260" y1="335" x2="320" y2="335" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#ar1)"/>
+  <line x1="560" y1="335" x2="620" y2="335" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#ar1)"/>
+  <marker id="ar1" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#64748b"/></marker>
+
+  <!-- Bottom insight -->
+  <line x1="30" y1="405" x2="930" y2="405" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="480" y="428" text-anchor="middle" class="subtitle">瓶颈往往不是「一个专家太热」，而是「两个热门专家挤在同一张卡」</text>
+  <text x="480" y="446" text-anchor="middle" class="label-small">代码对应：placement_replica_counts() 统计副本数 → placement_imbalance() 计算峰均比 → lpt_placement() 按风险排序贪心放置</text>
+</svg>
