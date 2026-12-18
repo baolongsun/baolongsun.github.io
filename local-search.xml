@@ -96,6 +96,20 @@
 
   
   
+  
+  
+<!-- AUTO-SEARCH-START -->
+  <entry>
+    <title>从 MoE 到 EPLB，再到 DeepInfer：一条主线看懂大模型推理优化</title>
+    <link href="/ai-infra/moe-ep-eplb-deepinfer.html"/>
+    <url>/ai-infra/moe-ep-eplb-deepinfer.html</url>
+    <content type="html"><![CDATA[<p>从 MoE 稀疏计算到 EP 专家并行，到 EPLB 负载均衡，再到 DeepInfer 系统级取舍——一条主线串起大模型推理优化的各个关键环节。</p>]]></content>
+    <tags>
+      <tag>AI Infra</tag>
+    </tags>
+  </entry>
+<!-- AUTO-SEARCH-END -->
+
 <!-- AUTO-SEARCH-START -->
   <entry>
     <title>vLLM-Ascend MoE 通算融合数据流分析</title>
