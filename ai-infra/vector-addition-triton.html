@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LeetGPU Vector Addition：两向量之和的 Triton 写法详解</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: #0f1117; color: #e0e0e0; padding: 24px; min-width: 320px; max-width: 920px; margin: 0 auto; line-height: 1.8; }
+h1 { font-size: 28px; color: #fff; margin: 32px 0 8px; line-height: 1.3; }
+h2 { font-size: 22px; color: #7eb8ff; margin: 36px 0 12px; border-bottom: 1px solid #2a2d3a; padding-bottom: 6px; }
+h3 { font-size: 18px; color: #c0c5d4; margin: 24px 0 8px; }
+p { font-size: 15px; color: #c8cde0; margin: 10px 0; }
+strong { color: #fff; }
+a { color: #7eb8ff; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: "Cascadia Code", "Consolas", monospace; font-size: 13px; background: #1a1c24; color: #7eb8ff; padding: 2px 6px; border-radius: 3px; }
+pre { background: #0d0f15; border: 1px solid #1e2130; border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 12px 0; }
+pre code { background: none; color: #c8cde0; padding: 0; font-size: 13px; line-height: 1.7; }
+blockquote { border-left: 3px solid #7eb8ff; background: #11131a; padding: 10px 16px; margin: 14px 0; color: #9aa0b0; font-size: 14px; }
+blockquote p { margin: 4px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 14px 0; }
+th { background: #1e2130; color: #7eb8ff; padding: 9px 12px; text-align: left; border: 1px solid #2a2d3a; font-weight: 600; }
+td { background: #161821; padding: 9px 12px; border: 1px solid #2a2d3a; color: #c0c5d4; line-height: 1.6; }
+td code, th code { white-space: nowrap; }
+tr:hover td { background: #1c1f2a; }
+.subtitle { color: #8b90a0; font-size: 14px; margin-bottom: 24px; }
+.comment { color: #6a7387; }
+.kw { color: #b388ff; }
+.fn { color: #7eb8ff; }
+.num { color: #ffab70; }
+.note { background: #11131a; border: 1px solid #2a2d3a; border-radius: 6px; padding: 12px 16px; margin: 14px 0; font-size: 14px; color: #9aa0b0; }
+ul, ol { margin: 10px 0 10px 24px; color: #c8cde0; font-size: 15px; }
+li { margin: 6px 0; }
+.footer { margin: 48px 0 24px; padding-top: 16px; border-top: 1px solid #2a2d3a; color: #6a7387; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<h1>LeetGPU Vector Addition：两向量之和的 Triton 写法详解</h1>
+<p class="subtitle">2026-12-28 · LeetGPU 刷题记录 · Easy · Triton 3.6.0 · NVIDIA Tesla T4</p>
+
+<p>这是 LeetGPU 的第一题 <a href="https://leetgpu.com/challenges/vector-addition" target="_blank">Vector Addition</a>：对两个等长的 float32 向量做逐元素加法（"两数之和"的 GPU 版——不是 LeetCode 那个哈希表题，而是两<strong>向量</strong>之和）。题目本身一行加法就能写对，但它是一道<strong>纯内存带宽受限</strong>的题，所有优化都落在访存上，非常适合用来把 Triton 的编程模型讲透。本文记录 Triton 解法，并逐个变量代入实际评测规模，解释每一行到底在算什么。</p>
+
+<h2>1. 题目与评测设置</h2>
+<ul>
+<li>输入 <code>A</code>、<code>B</code>，输出 <code>C</code>，均为 GPU 上的 float32 张量，长度 <code>N</code>；要求 <code>C[i] = A[i] + B[i]</code></li>
+<li>约束：<code>1 ≤ N ≤ 1e8</code>；不允许外部库，<code>solve</code> 签名不能改</li>
+<li>Triton 环境下 <code>solve(a, b, c, N)</code> 收到的是 <code>torch.Tensor</code>（CUDA 环境则是裸 device 指针）</li>
+<li>性能按 <code>N = 25,000,000</code> 在 Tesla T4 上测</li>
+</ul>
+
+<h2>2. 先算账：为什么这是纯带宽题</h2>
+<p>25M 个元素 × 3 个数组（读 A、读 B、写 C）× 4 字节 ≈ <strong>300 MB</strong> 数据搬运。T4 显存带宽标称 320 GB/s，理论下限约 <strong>0.94 ms</strong>。计算本身只有一次浮点加法，完全不值钱——kernel 快不快，就看能不能把带宽吃满。而吃满带宽的关键是<strong>向量化访存</strong>：让每条 load/store 指令搬 128 bit（4 个 float），而不是 32 bit。</p>
+
+<h2>3. Triton 解答</h2>
+<pre><code><span class="kw">import</span> torch
+<span class="kw">import</span> triton
+<span class="kw">import</span> triton.language <span class="kw">as</span> tl
+
+
+<span class="fn">@triton.jit</span>
+<span class="kw">def</span> <span class="fn">vector_add_kernel</span>(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):
+    pid = tl.program_id(axis=<span class="num">0</span>)
+    offs = pid * BLOCK_SIZE + tl.arange(<span class="num">0</span>, BLOCK_SIZE)
+    <span class="comment"># 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存</span>
+    offs = tl.max_contiguous(tl.multiple_of(offs, BLOCK_SIZE), BLOCK_SIZE)
+    mask = offs &lt; n_elements
+    x = tl.load(a + offs, mask=mask)
+    y = tl.load(b + offs, mask=mask)
+    tl.store(c + offs, x + y, mask=mask)
+
+
+<span class="comment"># a, b, c are tensors on the GPU</span>
+<span class="kw">def</span> <span class="fn">solve</span>(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):
+    BLOCK_SIZE = <span class="num">1024</span>
+    grid = (triton.cdiv(N, BLOCK_SIZE),)
+    vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=<span class="num">4</span>)</code></pre>
+
+<p>没有 <code>threadIdx</code>、没有边界 if、没有尾部标量循环——这些全部由编译器代劳。下面把每个变量的取值掰开看。</p>
+
+<h2>4. 逐行详解：每个变量到底取什么值</h2>
+<p>用实际评测规模 <code>N = 25,000,000</code>、<code>BLOCK_SIZE = 1024</code> 代入。</p>
+
+<h3>4.1 全局：grid 怎么划分</h3>
+<pre><code>grid = (triton.cdiv(N, BLOCK_SIZE),)   <span class="comment"># cdiv(25_000_000, 1024) = 24415</span></code></pre>
+<p>启动 <strong>24415 个 program</strong>（可类比 24415 个 CUDA block），每个 program 负责结果向量 C 中连续的 1024 个元素。</p>
+
+<h3>4.2 pid —— 标量</h3>
+<p><code>pid = tl.program_id(axis=0)</code>：当前 program 的编号，取值 <code>0 ~ 24414</code>。每个 program 拿到一个不同的值，这就是"分工"的依据，相当于 CUDA 的 <code>blockIdx.x</code>。</p>
+
+<h3>4.3 tl.arange(0, BLOCK_SIZE) —— 编译期常量向量</h3>
+<p><code>[0, 1, 2, ..., 1023]</code>，所有 program 里都一样，相当于"块内偏移模板"。</p>
+
+<h3>4.4 offs —— 向量（1024 个 int），整段代码的核心</h3>
+<p><code>offs = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)</code>：当前 program 负责的<strong>全局下标</strong>。</p>
+<table>
+<tr><th>pid</th><th>offs 取值</th></tr>
+<tr><td>0</td><td>[0, 1, ..., 1023]</td></tr>
+<tr><td>1</td><td>[1024, 1025, ..., 2047]</td></tr>
+<tr><td>2</td><td>[2048, ..., 3071]</td></tr>
+<tr><td>...</td><td>...</td></tr>
+<tr><td>24414（最后一个）</td><td>[24,999,936, ..., 25,000,959] ← 注意尾部越界了</td></tr>
+</table>
+<div class="note"><strong>关键点：</strong>Triton 里一个变量可以代表一整块数据。<code>offs</code> 不是 1 个数，而是 1024 个数的向量，后面的加载/加法/存储都是对这 1024 个元素"整块"操作的——块内怎么分给线程由编译器决定，你不用写 <code>threadIdx</code>。</div>
+
+<h3>4.5 tl.multiple_of / tl.max_contiguous —— 不改变任何取值！</h3>
+<p>这两行是<strong>纯编译器提示</strong>，offs 的数值原样不动：</p>
+<ul>
+<li><code>tl.multiple_of(offs, 1024)</code>：告诉编译器"这组下标的起点是 1024 的倍数"（确实如此：起点 = pid × 1024）</li>
+<li><code>tl.max_contiguous(offs, 1024)</code>：告诉编译器"这 1024 个下标是连续的"</li>
+</ul>
+<p>有了这两条证据，编译器才敢把 1024 次 4 字节访存合并成 128-bit 的 <code>ld.global.v4.f32</code>（对应 CUDA 手写 <code>float4</code> 那招）。<strong>删掉这两行结果照样对，只是可能变慢。</strong></p>
+
+<h3>4.6 mask —— 向量（1024 个 bool）</h3>
+<p><code>mask = offs &lt; n_elements</code>：逐个下标判断是否越界。因为 <code>25,000,000 = 24414 × 1024 + 64</code>，最后一块只有 64 个有效元素：</p>
+<table>
+<tr><th>pid</th><th>mask 取值</th></tr>
+<tr><td>0 ~ 24413</td><td>全部 True（整块 1024 个都有效）</td></tr>
+<tr><td>24414</td><td>前 64 个 True，后 960 个 False</td></tr>
+</table>
+<p><code>mask=False</code> 的位置 load 不读、store 不写，不会越界访问——这就是 Triton 替代 CUDA 里"尾部标量循环"的写法。</p>
+
+<h3>4.7 a + offs、x、y、x + y、tl.store</h3>
+<ul>
+<li><code>a + offs</code>：指针算术，基址加 1024 个偏移，得到 1024 个指向 <code>a[offs[i]]</code> 的指针（向量）</li>
+<li><code>x = tl.load(a + offs, mask=mask)</code>：x[i] = A[offs[i]]，mask 为 False 的位置是未定义值（默认 0）；y 同理</li>
+<li><code>x + y</code>：逐元素加出 1024 个 float</li>
+<li><code>tl.store(c + offs, x + y, mask=mask)</code>：写回 C[offs[i]]，同样只写 mask 为 True 的位置</li>
+</ul>
+
+<h3>4.8 具体到硬件</h3>
+<p><code>num_warps=4</code> → 每个 program 128 个线程，1024 个元素摊下来<strong>每线程 8 个 float</strong>，编译器正好排成 2 条 float4 宽加载 + 2 条宽存储。</p>
+
+<h2>5. 与手写 CUDA float4 对照</h2>
+<p>同一思路的 CUDA 版本长这样（向量化、边界、grid-stride 都要手写）：</p>
+<pre><code>__global__ <span class="kw">void</span> <span class="fn">vector_add</span>(<span class="kw">const float</span>* __restrict__ A,
+                           <span class="kw">const float</span>* __restrict__ B,
+                           <span class="kw">float</span>* __restrict__ C, <span class="kw">int</span> N) {
+    <span class="kw">const int</span> tid    = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="kw">const int</span> stride = gridDim.x * blockDim.x;
+
+    <span class="kw">const int</span> n4 = N &gt;&gt; 2;
+    <span class="kw">const</span> float4* A4 = <span class="kw">reinterpret_cast</span>&lt;<span class="kw">const</span> float4*&gt;(A);
+    <span class="kw">const</span> float4* B4 = <span class="kw">reinterpret_cast</span>&lt;<span class="kw">const</span> float4*&gt;(B);
+    float4*       C4 = <span class="kw">reinterpret_cast</span>&lt;float4*&gt;(C);
+
+    <span class="kw">for</span> (<span class="kw">int</span> i = tid; i &lt; n4; i += stride) {
+        float4 a = A4[i], b = B4[i], c;
+        c.x = a.x + b.x; c.y = a.y + b.y;
+        c.z = a.z + b.z; c.w = a.w + b.w;
+        C4[i] = c;
+    }
+    <span class="kw">for</span> (<span class="kw">int</span> i = (n4 &lt;&lt; 2) + tid; i &lt; N; i += stride) {
+        C[i] = A[i] + B[i];   <span class="comment">// 尾部 N % 4 个元素标量处理</span>
+    }
+}</code></pre>
+
+<table>
+<tr><th>CUDA 里手动做的事</th><th>Triton 里谁来做</th></tr>
+<tr><td><code>float4</code> 128-bit 向量化访存</td><td>编译器自动向量化；<code>tl.max_contiguous</code> + <code>tl.multiple_of</code> 提供对齐/连续性证据</td></tr>
+<tr><td>边界判断、尾部标量循环</td><td><code>mask = offs &lt; n_elements</code> 一行搞定</td></tr>
+<tr><td><code>blockIdx * blockDim + threadIdx</code> 算单个线程的单个下标</td><td><code>pid * BLOCK_SIZE + tl.arange(...)</code> 一次算出一整段下标向量，线程级切分由编译器代劳</td></tr>
+<tr><td><code>&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;</code></td><td><code>grid = (cdiv(N, BLOCK_SIZE),)</code></td></tr>
+<tr><td><code>__restrict__</code> 提示无别名</td><td>Triton 指针参数默认无别名假设</td></tr>
+</table>
+
+<blockquote><p>一句话总结：CUDA 版是"一个线程算一个下标"，Triton 版是"一个 program 算一整段下标向量"，向量化、边界谓词、线程切分全部下沉给编译器。生成的 SASS 与手写 float4 基本同级。</p></blockquote>
+
+<h2>6. 可调空间与验证</h2>
+<ul>
+<li>可调参数就两个：<code>BLOCK_SIZE</code>（1024 → 2048/4096）和 <code>num_warps</code>（4 → 8）。每个 program 干的活多一点、program 数少一点，通常还能再快一点点</li>
+<li>想确认生成了向量化访存：点编辑器上方的 <strong>Assembly</strong>，看 PTX 里有没有 <code>ld.global.v4.f32</code> / <code>st.global.v4.f32</code></li>
+</ul>
+
+<h2>7. 排行榜参考（T4 · Triton，2026-12-28）</h2>
+<table>
+<tr><th>名次</th><th>用户</th><th>Runtime</th><th>折算带宽</th></tr>
+<tr><td>1</td><td>ElectricOracle266</td><td>1.1820 ms</td><td>≈ 254 GB/s</td></tr>
+<tr><td>2</td><td>will</td><td>1.1860 ms</td><td>≈ 253 GB/s</td></tr>
+<tr><td>3</td><td>MagneticInventor149</td><td>1.1888 ms</td><td>≈ 252 GB/s</td></tr>
+</table>
+<p>理论下限 ~0.94 ms（300 MB ÷ 320 GB/s），榜首 1.182 ms 约达到标称带宽的 <strong>79%</strong>——考虑到 kernel launch 开销和 DRAM 实际效率，这基本就是"贴着带宽跑"的水平。前三名差距不到 0.7%，说明大家的 kernel 本质相同，剩下的全是 launch 配置和测量噪声。</p>
+
+<h2>8. 小结</h2>
+<ol>
+<li>带宽受限题的优化只有一件事：<strong>把访存做宽、把带宽吃满</strong></li>
+<li>Triton 用"块向量 + mask"取代了 CUDA 的"线程下标 + 边界循环"，代码量减半，性能同级</li>
+<li><code>tl.multiple_of</code> / <code>tl.max_contiguous</code> 不改数值，只给编译器递证据，是向量化访存的关键提示</li>
+<li>判断写法是否到位，看 PTX 里的 <code>ld.global.v4.f32</code>，别猜</li>
+</ol>
+
+<div class="footer">
+题目：<a href="https://leetgpu.com/challenges/vector-addition" target="_blank">leetgpu.com/challenges/vector-addition</a> ·
+排行榜：<a href="https://leetgpu.com/challenges/vector-addition?view=leaderboard" target="_blank">Leaderboard（需登录）</a><br>
+本文为 LeetGPU 刷题记录系列，运行环境 Triton 3.6.0 / NVIDIA Tesla T4。
+</div>
+
+</body>
+</html>
