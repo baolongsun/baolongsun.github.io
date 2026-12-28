@@ -107,7 +107,7 @@
     <title>LeetGPU Vector Addition：两向量之和的 Triton 写法详解</title>
     <link href="/ai-infra/vector-addition-triton.html"/>
     <url>/ai-infra/vector-addition-triton.html</url>
-    <content type="html"><![CDATA[<p>LeetGPU 第一题（两向量逐元素相加）的 Triton 解法记录：纯带宽受限分析、逐变量取值详解（pid / offs / mask / 编译器提示）、与手写 CUDA float4 对照、调优空间与 T4 排行榜参考。</p>]]></content>
+    <content type="html"><![CDATA[<p>LeetGPU 第一题（两向量逐元素相加）的 Triton 解法记录：交互式逐行数据视图（点代码行看取值/维度/存储位置），纯带宽受限分析、与手写 CUDA float4 对照、调优空间与 T4 排行榜参考。</p>]]></content>
     <tags>
       <tag>AI Infra</tag>
       <tag>Triton</tag>

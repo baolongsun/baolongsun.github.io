@@ -79,8 +79,252 @@ li { margin: 6px 0; }
 
 <p>没有 <code>threadIdx</code>、没有边界 if、没有尾部标量循环——这些全部由编译器代劳。下面把每个变量的取值掰开看。</p>
 
-<h2>4. 逐行详解：每个变量到底取什么值</h2>
+<h2>4. 逐行详解：每个变量到底取什么值（交互版）</h2>
 <p>用实际评测规模 <code>N = 25,000,000</code>、<code>BLOCK_SIZE = 1024</code> 代入。</p>
+
+<!-- ===== 交互式逐行数据视图 ===== -->
+<style>
+.vx { border: 1px solid #2a2d3a; border-radius: 10px; background: #0d0f15; margin: 18px 0; overflow: hidden; }
+.vx-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #1e2130; background: #11131a; }
+.vx-top-label { font-size: 13px; color: #8b90a0; }
+.vx-pid { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; padding: 5px 12px; border-radius: 6px; border: 1px solid #2a2d3a; background: #161821; color: #c0c5d4; cursor: pointer; }
+.vx-pid:hover { border-color: #7eb8ff; }
+.vx-pid.active { background: #1c2a44; border-color: #7eb8ff; color: #7eb8ff; font-weight: 700; }
+.vx-env { font-size: 11.5px; color: #6a7387; margin-left: auto; }
+.vx-main { display: flex; align-items: stretch; }
+.vx-code { flex: 1 1 52%; min-width: 0; padding: 12px 0; border-right: 1px solid #1e2130; overflow-x: auto; }
+.vx-line { display: flex; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.75; white-space: pre; cursor: pointer; border-left: 3px solid transparent; padding-right: 14px; }
+.vx-line:hover { background: #141722; }
+.vx-line.active { background: #16203a; border-left-color: #7eb8ff; }
+.vx-line.blank { cursor: default; height: 22px; }
+.vx-line.blank:hover { background: none; }
+.vx-ln { flex: 0 0 40px; text-align: right; padding-right: 12px; color: #4a5060; user-select: none; }
+.vx-line.active .vx-ln { color: #7eb8ff; }
+.vx-panel { flex: 1 1 48%; min-width: 0; padding: 14px 16px 18px; background: #11131a; }
+.vx-panel-title { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; color: #fff; margin-bottom: 10px; line-height: 1.5; word-break: break-all; white-space: pre-wrap; }
+.vx-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.vx-badge { font-size: 11px; padding: 3px 9px; border-radius: 10px; font-weight: 600; border: 1px solid transparent; }
+.vx-loc-cpu  { background: #0d2436; color: #4fc3f7; border-color: #155570; }
+.vx-loc-hbm  { background: #1a2a14; color: #a5c261; border-color: #3d5a1a; }
+.vx-loc-cache{ background: #2d2013; color: #ffab70; border-color: #6b4a1f; }
+.vx-loc-reg  { background: #221a30; color: #b388ff; border-color: #3a2055; }
+.vx-loc-ct   { background: #1a1a22; color: #9090a0; border-color: #333; }
+.vx-badge.vx-meta { background: #161821; color: #c0c5d4; border-color: #2a2d3a; font-family: "Cascadia Code", Consolas, monospace; font-weight: 400; }
+.vx-sec { font-size: 11px; color: #6a7387; letter-spacing: 1px; margin: 12px 0 4px; text-transform: uppercase; }
+.vx-val { background: #0d0f15; border: 1px solid #1e2130; border-radius: 6px; padding: 9px 12px; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: #e8c987; white-space: pre-wrap; word-break: break-all; line-height: 1.7; margin: 0; }
+.vx-desc { font-size: 13px; color: #9aa0b0; line-height: 1.75; margin: 0; }
+.vx-desc code { font-size: 11.5px; }
+.vx-path { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 6px 0 2px; }
+.vx-stage { font-size: 11px; padding: 4px 9px; border-radius: 6px; background: #14161f; color: #4a5060; border: 1px solid #1e2130; }
+.vx-stage.on { font-weight: 700; }
+.vx-stage.on.vx-loc-cpu { background: #0d2436; color: #4fc3f7; border-color: #155570; }
+.vx-stage.on.vx-loc-hbm { background: #1a2a14; color: #a5c261; border-color: #3d5a1a; }
+.vx-stage.on.vx-loc-cache { background: #2d2013; color: #ffab70; border-color: #6b4a1f; }
+.vx-stage.on.vx-loc-reg { background: #221a30; color: #b388ff; border-color: #3a2055; }
+.vx-arrow { color: #555; font-size: 13px; }
+.vx-legend { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-top: 1px solid #1e2130; background: #0f1117; align-items: center; }
+.vx-legend-label { font-size: 11px; color: #6a7387; margin-right: 2px; }
+.vx-hint { font-size: 12px; color: #6a7387; padding: 8px 14px 0; }
+@media (max-width: 860px) {
+  .vx-main { flex-direction: column; }
+  .vx-code { border-right: none; border-bottom: 1px solid #1e2130; }
+}
+</style>
+
+<div class="vx" id="vx">
+  <div class="vx-top">
+    <span class="vx-top-label">选一个 program 看实际取值：</span>
+    <button class="vx-pid active" data-pid="0">pid = 0</button>
+    <button class="vx-pid" data-pid="1">pid = 1</button>
+    <button class="vx-pid" data-pid="24414">pid = 24414（尾块）</button>
+    <span class="vx-env">N = 25,000,000 · BLOCK_SIZE = 1024 · num_warps = 4（128 线程/program）</span>
+  </div>
+  <div class="vx-hint">👆 点击左侧任意代码行，右侧显示该行数据的取值、维度、dtype 和存储位置（CPU 内存 / HBM / 缓存 / 寄存器）。</div>
+  <div class="vx-main">
+    <div class="vx-code" id="vxCode"></div>
+    <div class="vx-panel" id="vxPanel"></div>
+  </div>
+  <div class="vx-legend">
+    <span class="vx-legend-label">存储位置图例：</span>
+    <span class="vx-badge vx-loc-cpu">CPU 内存（host）</span>
+    <span class="vx-badge vx-loc-hbm">HBM（显存·全局内存）</span>
+    <span class="vx-badge vx-loc-cache">L2 / L1 缓存</span>
+    <span class="vx-badge vx-loc-reg">寄存器 / 谓词寄存器</span>
+    <span class="vx-badge vx-loc-ct">编译期（IR / 常量，无运行时数据）</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  var N = 25000000, B = 1024;
+  var LOC = { cpu: 'CPU 内存', hbm: 'HBM 显存', cache: 'L2/L1', reg: '寄存器', ct: '编译期' };
+  var STAGES = [['cpu','CPU 内存'],['hbm','HBM'],['cache','L2/L1'],['reg','寄存器']];
+
+  function s(pid) { return pid * B; }
+  function offsPrev(pid) {
+    var a = s(pid);
+    var t = '[' + a.toLocaleString('en-US') + ', ' + (a+1).toLocaleString('en-US') + ', ' + (a+2).toLocaleString('en-US') + ', …, ' + (a+1022).toLocaleString('en-US') + ', ' + (a+1023).toLocaleString('en-US') + ']';
+    if (pid === 24414) t += '\n⚠ 只有前 64 个 (< 25,000,000) 有效，后 960 个越界';
+    return t;
+  }
+  function maskPrev(pid) {
+    return pid === 24414
+      ? '[True × 64, False × 960]\n25,000,000 = 24414 × 1024 + 64，尾块只有 64 个有效元素'
+      : '[True, True, …, True]（1024 个全 True）';
+  }
+  function loadPrev(pid, name) {
+    var a = s(pid);
+    var t = '[' + name + '[' + a.toLocaleString('en-US') + '], ' + name + '[' + (a+1).toLocaleString('en-US') + '], …, ' + name + '[' + (a+1023).toLocaleString('en-US') + ']]\n（具体数值是显存里的随机 float32）';
+    if (pid === 24414) t += '\nmask=False 的 960 个 lane 不读显存，值为未定义';
+    return t;
+  }
+  function storePrev(pid) {
+    var a = s(pid);
+    var t = 'C[' + a.toLocaleString('en-US') + ' .. ' + (a+1023).toLocaleString('en-US') + '] ← A[…] + B[…]';
+    t += pid === 24414 ? '\n只有前 64 个 lane 真正写入 HBM，其余被谓词拦截' : '\n1024 个 float 全部写入 HBM';
+    return t;
+  }
+
+  // 每行：n=行号, html=高亮代码, info=数据卡片（null 表示空行）
+  var LINES = [
+    { n: 1, html: '<span class="kw">import</span> torch', info: {
+      title: 'import torch', loc: ['cpu'], shape: '—', dtype: 'Python 模块', scope: 'host 进程',
+      val: function(){ return 'torch 模块对象，加载在 CPU 内存的 Python 进程里'; },
+      dist: '与 GPU 无关', desc: '发生在 CPU 上的 Python import。这里只是让 <code>torch.Tensor</code> 类型可用，没有任何 GPU 操作。' } },
+    { n: 2, html: '<span class="kw">import</span> triton', info: {
+      title: 'import triton', loc: ['cpu'], shape: '—', dtype: 'Python 模块', scope: 'host 进程',
+      val: function(){ return 'triton 编译器框架，驻留 CPU 内存'; },
+      dist: '与 GPU 无关', desc: 'Triton 的 JIT 编译器本体跑在 CPU 上：它把 kernel 编译成 PTX/SASS，再驱动 GPU 执行。' } },
+    { n: 3, html: '<span class="kw">import</span> triton.language <span class="kw">as</span> tl', info: {
+      title: 'import triton.language as tl', loc: ['cpu', 'ct'], shape: '—', dtype: 'DSL 算子库', scope: 'host / 编译期',
+      val: function(){ return 'tl.* 算子只在编译 kernel 时被求值展开'; },
+      dist: '与运行时数据无关', desc: '<code>tl.load / tl.store / tl.arange</code> 等是 DSL 算子，编译期被翻译成 GPU 指令，本身不占运行时存储。' } },
+    { n: 4, html: '', info: null },
+    { n: 5, html: '', info: null },
+    { n: 6, html: '<span class="fn">@triton.jit</span>', info: {
+      title: '@triton.jit', loc: ['ct'], shape: '—', dtype: '装饰器', scope: '编译期',
+      val: function(){ return '无运行时取值。首次调用时触发：Triton IR → LLVM IR → PTX → SASS'; },
+      dist: '编译产物（机器码）驻留显存/驱动', desc: '把下面的函数标记为 GPU kernel。真正的编译发生在第一次 launch 时，按 constexpr 组合缓存。' } },
+    { n: 7, html: '<span class="kw">def</span> <span class="fn">vector_add_kernel</span>(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):', info: {
+      title: 'kernel 签名：参数都放在哪？', loc: ['hbm', 'reg', 'ct'], shape: '3×ptr64 + 标量 + constexpr', dtype: 'ptr / int32 / 常量', scope: '每 program',
+      val: function(){ return 'a, b, c  = 64-bit 指针 → 指向 HBM 中 A/B/C 的首地址\nn_elements = 25,000,000（int32 标量）\nBLOCK_SIZE = 1024（constexpr，直接编进指令，不占参数）'; },
+      dist: '指针/标量经 kernel 参数空间（constant bank）读入寄存器', desc: '张量数据本体在 HBM（各 ~95.4 MB），kernel 收到的只是地址。<code>tl.constexpr</code> 参数是编译期常量，会被常量折叠。' } },
+    { n: 8, html: '    pid = tl.program_id(axis=<span class="num">0</span>)', info: {
+      title: 'pid = tl.program_id(axis=0)', loc: ['reg'], shape: '标量（每 program 1 个）', dtype: 'int32', scope: 'per-program',
+      val: function(pid){ return String(pid) + '   （取值范围 0 ~ 24414）'; },
+      dist: '读特殊寄存器 %ctaid.x，program 内 128 个线程读到同一个值', desc: 'program 编号，相当于 CUDA 的 <code>blockIdx.x</code>。这是"分工"的唯一依据。' } },
+    { n: 9, html: '    offs = pid * BLOCK_SIZE + tl.arange(<span class="num">0</span>, BLOCK_SIZE)', info: {
+      title: 'offs = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)', loc: ['reg'], shape: '[1024] 向量', dtype: 'int32', scope: 'per-program',
+      val: offsPrev,
+      dist: '摊到 128 个线程：每线程 8 个 int32，占 8 个寄存器', desc: '核心行：<code>tl.arange</code> 是编译期模板 [0..1023]，加上标量 pid×1024 广播成整段全局下标。Triton 的一个变量 = 一整块数据，不是单个线程的单个值。' } },
+    { n: 10, html: '    <span class="comment"># 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存</span>', info: {
+      title: '（注释行）', loc: ['ct'], shape: '—', dtype: '—', scope: '—',
+      val: function(){ return '注释不产生任何数据或指令'; },
+      dist: '—', desc: '解释下一行的作用。' } },
+    { n: 11, html: '    offs = tl.max_contiguous(tl.multiple_of(offs, BLOCK_SIZE), BLOCK_SIZE)', info: {
+      title: 'tl.multiple_of / tl.max_contiguous（编译器提示）', loc: ['ct'], shape: '[1024]（原样不动）', dtype: 'int32 + IR 属性', scope: '编译期',
+      val: function(pid){ return '数值完全不变：\n' + offsPrev(pid) + '\n变化的是 IR 上的两条元数据：起点 % 1024 == 0、连续长度 1024'; },
+      dist: '不生成指令、不占寄存器', desc: '给编译器递证据："下标连续且对齐"。有了它编译器才敢合并成 128-bit 的 <code>ld.global.v4.f32</code>。删掉结果照样对，只是可能变慢。' } },
+    { n: 12, html: '    mask = offs &lt; n_elements', info: {
+      title: 'mask = offs < n_elements', loc: ['reg'], shape: '[1024] 向量', dtype: 'bool（谓词）', scope: 'per-program',
+      val: maskPrev,
+      dist: 'ISETP 比较指令 → 谓词寄存器，每线程 8 个谓词位', desc: '逐 lane 判断越界。mask=False 的位置 load 不读、store 不写——这一行替代了 CUDA 里的尾部标量循环。' } },
+    { n: 13, html: '    x = tl.load(a + offs, mask=mask)', info: {
+      title: 'x = tl.load(a + offs, mask=mask)', loc: ['hbm', 'cache', 'reg'], shape: 'a+offs: [1024]×ptr64 → x: [1024]', dtype: 'ptr64 → float32', scope: 'per-program',
+      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：HBM → L2 →（L1）→ 寄存器' },
+      val: function(pid){ return 'a + offs（寄存器里的 1024 个指针）：\n[&A[' + s(pid).toLocaleString('en-US') + '], &A[' + (s(pid)+1).toLocaleString('en-US') + '], …]\n\nx（加载后，寄存器里的 1024 个 float）：\n' + loadPrev(pid, 'A'); },
+      dist: '每线程 2 条 ld.global.v4.f32（128-bit 宽加载），共 8 个 float 入 8 个寄存器', desc: '指针算术在寄存器里完成；真正的数据从 HBM 经 L2 搬进寄存器。这就是带宽账里"读 A"的 100 MB。' } },
+    { n: 14, html: '    y = tl.load(b + offs, mask=mask)', info: {
+      title: 'y = tl.load(b + offs, mask=mask)', loc: ['hbm', 'cache', 'reg'], shape: 'b+offs: [1024]×ptr64 → y: [1024]', dtype: 'ptr64 → float32', scope: 'per-program',
+      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：HBM → L2 →（L1）→ 寄存器' },
+      val: function(pid){ return loadPrev(pid, 'B'); },
+      dist: '每线程 2 条 ld.global.v4.f32，8 个 float 入另外 8 个寄存器', desc: '与上一行完全对称，"读 B"的 100 MB。此时 x、y 各占每线程 8 个寄存器，等待相加。' } },
+    { n: 15, html: '    tl.store(c + offs, x + y, mask=mask)', info: {
+      title: 'tl.store(c + offs, x + y, mask=mask)', loc: ['reg', 'cache', 'hbm'], shape: 'x+y: [1024] → C 的一段', dtype: 'float32', scope: 'per-program',
+      path: { on: ['reg', 'cache', 'hbm'], dir: '←', label: 'store：寄存器 → L2 → HBM' },
+      val: storePrev,
+      dist: 'FADD 在寄存器里逐元素相加 → 每线程 2 条 st.global.v4.f32 写回', desc: '加法本身（FADD）几乎免费；贵的是把 100 MB 结果写回 HBM。谓词保证尾块只写有效的 64 个。' } },
+    { n: 16, html: '', info: null },
+    { n: 17, html: '', info: null },
+    { n: 18, html: '<span class="comment"># a, b, c are tensors on the GPU</span>', info: {
+      title: '（注释行）', loc: ['ct'], shape: '—', dtype: '—', scope: '—',
+      val: function(){ return '注释不产生任何数据或指令'; },
+      dist: '—', desc: '提醒：solve 收到的张量数据已经在显存里，不需要（也不应该）再做 H2D 拷贝。' } },
+    { n: 19, html: '<span class="kw">def</span> <span class="fn">solve</span>(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):', info: {
+      title: 'solve 签名：Tensor 对象 vs 张量数据', loc: ['cpu', 'hbm'], shape: 'a/b/c: (25000000,) · N: 标量', dtype: 'float32 / int', scope: 'host',
+      path: { on: ['cpu', 'hbm'], dir: '→', label: 'Tensor 元数据在 CPU，data_ptr 指向 HBM' },
+      val: function(){ return 'a（CPU 里的 Python 对象）:\n  shape=(25000000,), dtype=float32, device=cuda:0\n  data_ptr() → HBM 地址，数据本体 ~95.4 MB 在显存\nN = 25,000,000（CPU 上的 Python int）'; },
+      dist: 'Tensor 壳在 CPU 内存，数据在 HBM', desc: '<code>torch.Tensor</code> 是"CPU 上的元数据 + 指向显存的指针"。kernel launch 时只把 data_ptr 传过去。' } },
+    { n: 20, html: '    BLOCK_SIZE = <span class="num">1024</span>', info: {
+      title: 'BLOCK_SIZE = 1024', loc: ['cpu', 'ct'], shape: '标量', dtype: 'int', scope: 'host → 编译期',
+      val: function(){ return '1024（CPU 上的 Python int，作为 constexpr 传入后编进指令）'; },
+      dist: '编译期常量折叠，运行时不占存储', desc: '每个 program 负责的元素数。可调：1024 → 2048/4096，配合 num_warps 一起调。' } },
+    { n: 21, html: '    grid = (triton.cdiv(N, BLOCK_SIZE),)', info: {
+      title: 'grid = (triton.cdiv(N, BLOCK_SIZE),)', loc: ['cpu'], shape: 'tuple，长度 1', dtype: 'int', scope: 'host',
+      val: function(){ return '(24415,)   ← ceil(25,000,000 / 1024)'; },
+      dist: 'launch 配置，存在于 CPU', desc: '要启动的 program 数。24415 个 program 会被 GPU 调度器分批派到 40 个 SM 上。' } },
+    { n: 22, html: '    vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=<span class="num">4</span>)', info: {
+      title: 'kernel launch', loc: ['cpu', 'hbm', 'reg'], shape: 'grid=(24415,) × 128 线程', dtype: '—', scope: 'host → device',
+      path: { on: ['cpu', 'hbm', 'reg'], dir: '→', label: 'CPU 发起 launch → GPU 执行，参数经 constant bank 入寄存器' },
+      val: function(){ return '首次调用：JIT 编译（CPU）→ 装载 SASS → launch\n之后每次：直接 launch，开销 ~µs 级\n每个 program：4 warps × 32 = 128 线程，处理 1024 个元素'; },
+      dist: '24415 个 program 排队上 SM；T4 共 40 个 SM', desc: 'CPU 把指针和标量打包成 kernel 参数并发起启动；真正的计算和数据搬运全部在 GPU 上发生。' } }
+  ];
+
+  var codeEl = document.getElementById('vxCode');
+  var panelEl = document.getElementById('vxPanel');
+  var curPid = 0, curIdx = 8; // 默认选中 offs 行
+
+  LINES.forEach(function (l, i) {
+    var div = document.createElement('div');
+    div.className = 'vx-line' + (l.info ? '' : ' blank');
+    div.innerHTML = '<span class="vx-ln">' + l.n + '</span><span>' + (l.html || ' ') + '</span>';
+    if (l.info) {
+      div.setAttribute('data-i', i);
+      div.addEventListener('click', function () { curIdx = i; render(); });
+    }
+    codeEl.appendChild(div);
+  });
+
+  function badge(loc) { return '<span class="vx-badge vx-loc-' + loc + '">' + LOC[loc] + '</span>'; }
+
+  function render() {
+    var lines = codeEl.children;
+    for (var i = 0; i < lines.length; i++) lines[i].classList.toggle('active', i === curIdx);
+    var info = LINES[curIdx].info;
+    var h = '<div class="vx-panel-title">L' + LINES[curIdx].n + ' · ' + info.title + '</div>';
+    h += '<div class="vx-badges">' + info.loc.map(badge).join('') +
+         '<span class="vx-badge vx-meta">维度 ' + info.shape + '</span>' +
+         '<span class="vx-badge vx-meta">' + info.dtype + '</span>' +
+         '<span class="vx-badge vx-meta">' + info.scope + '</span></div>';
+    if (info.path) {
+      h += '<div class="vx-sec">数据通路 · ' + info.path.label + '</div><div class="vx-path">';
+      STAGES.forEach(function (st, k) {
+        if (k) h += '<span class="vx-arrow">' + (info.path.dir === '←' ? '←' : '→') + '</span>';
+        var on = info.path.on.indexOf(st[0]) >= 0;
+        h += '<span class="vx-stage vx-loc-' + st[0] + (on ? ' on' : '') + '">' + st[1] + '</span>';
+      });
+      h += '</div>';
+    }
+    h += '<div class="vx-sec">当前取值（pid = ' + curPid + '）</div><pre class="vx-val">' + info.val(curPid) + '</pre>';
+    h += '<div class="vx-sec">线程级分布</div><p class="vx-desc">' + info.dist + '</p>';
+    h += '<div class="vx-sec">说明</div><p class="vx-desc">' + info.desc + '</p>';
+    panelEl.innerHTML = h;
+  }
+
+  document.querySelectorAll('.vx-pid').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('.vx-pid').forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      curPid = parseInt(btn.getAttribute('data-pid'), 10);
+      render();
+    });
+  });
+
+  render();
+})();
+</script>
+<!-- ===== /交互式逐行数据视图 ===== -->
+
 
 <h3>4.1 全局：grid 怎么划分</h3>
 <pre><code>grid = (triton.cdiv(N, BLOCK_SIZE),)   <span class="comment"># cdiv(25_000_000, 1024) = 24415</span></code></pre>
