@@ -1,158 +1,278 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LeetGPU Vector Addition：两向量之和的 Triton 写法详解</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeetGPU Vector Addition · 用 Triton 实现向量加法 | Baolong</title>
+<meta name="description" content="2500 万个元素，每块处理 1024 个。最后一块只剩 64 个有效位置，另外 960 个位置怎么处理？从一行加法看懂 Triton 的下标和掩码。">
 <style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: #0f1117; color: #e0e0e0; padding: 24px; min-width: 320px; max-width: 920px; margin: 0 auto; line-height: 1.8; }
-h1 { font-size: 28px; color: #fff; margin: 32px 0 8px; line-height: 1.3; }
-h2 { font-size: 22px; color: #7eb8ff; margin: 36px 0 12px; border-bottom: 1px solid #2a2d3a; padding-bottom: 6px; }
-h3 { font-size: 18px; color: #c0c5d4; margin: 24px 0 8px; }
-p { font-size: 15px; color: #c8cde0; margin: 10px 0; }
-strong { color: #fff; }
-a { color: #7eb8ff; text-decoration: none; }
-a:hover { text-decoration: underline; }
-code { font-family: "Cascadia Code", "Consolas", monospace; font-size: 13px; background: #1a1c24; color: #7eb8ff; padding: 2px 6px; border-radius: 3px; }
-pre { background: #0d0f15; border: 1px solid #1e2130; border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 12px 0; }
-pre code { background: none; color: #c8cde0; padding: 0; font-size: 13px; line-height: 1.7; }
-blockquote { border-left: 3px solid #7eb8ff; background: #11131a; padding: 10px 16px; margin: 14px 0; color: #9aa0b0; font-size: 14px; }
-blockquote p { margin: 4px 0; }
-table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 14px 0; }
-th { background: #1e2130; color: #7eb8ff; padding: 9px 12px; text-align: left; border: 1px solid #2a2d3a; font-weight: 600; }
-td { background: #161821; padding: 9px 12px; border: 1px solid #2a2d3a; color: #c0c5d4; line-height: 1.6; }
-td code, th code { white-space: nowrap; }
-tr:hover td { background: #1c1f2a; }
-.subtitle { color: #8b90a0; font-size: 14px; margin-bottom: 24px; }
-.comment { color: #6a7387; }
-.kw { color: #b388ff; }
-.fn { color: #7eb8ff; }
-.num { color: #ffab70; }
-.note { background: #11131a; border: 1px solid #2a2d3a; border-radius: 6px; padding: 12px 16px; margin: 14px 0; font-size: 14px; color: #9aa0b0; }
-ul, ol { margin: 10px 0 10px 24px; color: #c8cde0; font-size: 15px; }
-li { margin: 6px 0; }
-.footer { margin: 48px 0 24px; padding-top: 16px; border-top: 1px solid #2a2d3a; color: #6a7387; font-size: 13px; }
-</style>
-<style>
-.vx { border: 1px solid #2a2d3a; border-radius: 10px; background: #0d0f15; margin: 18px 0; overflow: hidden; }
-.vx-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #1e2130; background: #11131a; }
-.vx-top-label { font-size: 13px; color: #8b90a0; }
-.vx-pid { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; padding: 5px 12px; border-radius: 6px; border: 1px solid #2a2d3a; background: #161821; color: #c0c5d4; cursor: pointer; }
-.vx-pid:hover { border-color: #7eb8ff; }
-.vx-pid.active { background: #1c2a44; border-color: #7eb8ff; color: #7eb8ff; font-weight: 700; }
-.vx-env { font-size: 11.5px; color: #6a7387; margin-left: auto; }
-.vx-main { display: flex; align-items: stretch; }
-.vx-code { flex: 1 1 52%; min-width: 0; padding: 12px 0; border-right: 1px solid #1e2130; overflow-x: auto; }
-.vx-line { display: flex; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.75; white-space: pre; cursor: pointer; border-left: 3px solid transparent; padding-right: 14px; }
-.vx-line:hover { background: #141722; }
-.vx-line.active { background: #16203a; border-left-color: #7eb8ff; }
-.vx-line.blank { cursor: default; height: 22px; }
-.vx-line.blank:hover { background: none; }
-.vx-ln { flex: 0 0 40px; text-align: right; padding-right: 12px; color: #4a5060; user-select: none; }
-.vx-line.active .vx-ln { color: #7eb8ff; }
-.vx-panel { flex: 1 1 48%; min-width: 0; padding: 14px 16px 18px; background: #11131a; }
-.vx-panel-title { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; color: #fff; margin-bottom: 10px; line-height: 1.5; word-break: break-all; white-space: pre-wrap; }
-.vx-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.vx-badge { font-size: 11px; padding: 3px 9px; border-radius: 10px; font-weight: 600; border: 1px solid transparent; }
-.vx-loc-cpu  { background: #0d2436; color: #4fc3f7; border-color: #155570; }
-.vx-loc-hbm  { background: #1a2a14; color: #a5c261; border-color: #3d5a1a; }
-.vx-loc-cache{ background: #2d2013; color: #ffab70; border-color: #6b4a1f; }
-.vx-loc-reg  { background: #221a30; color: #b388ff; border-color: #3a2055; }
-.vx-loc-ct   { background: #1a1a22; color: #9090a0; border-color: #333; }
-.vx-badge.vx-meta { background: #161821; color: #c0c5d4; border-color: #2a2d3a; font-family: "Cascadia Code", Consolas, monospace; font-weight: 400; }
-.vx-sec { font-size: 11px; color: #6a7387; letter-spacing: 1px; margin: 12px 0 4px; text-transform: uppercase; }
-.vx-val { background: #0d0f15; border: 1px solid #1e2130; border-radius: 6px; padding: 9px 12px; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: #e8c987; white-space: pre-wrap; word-break: break-all; line-height: 1.7; margin: 0; }
-.vx-desc { font-size: 13px; color: #9aa0b0; line-height: 1.75; margin: 0; }
-.vx-desc code { font-size: 11.5px; }
-.vx-path { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 6px 0 2px; }
-.vx-stage { font-size: 11px; padding: 4px 9px; border-radius: 6px; background: #14161f; color: #4a5060; border: 1px solid #1e2130; }
-.vx-stage.on { font-weight: 700; }
-.vx-stage.on.vx-loc-cpu { background: #0d2436; color: #4fc3f7; border-color: #155570; }
-.vx-stage.on.vx-loc-hbm { background: #1a2a14; color: #a5c261; border-color: #3d5a1a; }
-.vx-stage.on.vx-loc-cache { background: #2d2013; color: #ffab70; border-color: #6b4a1f; }
-.vx-stage.on.vx-loc-reg { background: #221a30; color: #b388ff; border-color: #3a2055; }
-.vx-arrow { color: #555; font-size: 13px; }
-.vx-legend { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-top: 1px solid #1e2130; background: #0f1117; align-items: center; }
-.vx-legend-label { font-size: 11px; color: #6a7387; margin-right: 2px; }
-.vx-hint { font-size: 12px; color: #6a7387; padding: 8px 14px 0; }
-@media (max-width: 860px) {
-  .vx-main { flex-direction: column; }
-  .vx-code { border-right: none; border-bottom: 1px solid #1e2130; }
+:root {
+  color-scheme:dark;
+  --bg:#0d1218;--sheet:#121a23;--well:#0a1016;--cell:#192431;--rule:#293746;
+  --ink:#eff4fb;--body:#c3cedb;--sub:#94a7bb;--accent:#65e1c0;--a:#88bfff;--b:#ffb879;--violet:#ceb2ff;
+  --mono:"SFMono-Regular","Cascadia Mono",Menlo,Consolas,monospace;--gutter:clamp(18px,3vw,68px);
 }
-</style>
-<style>
-:root{color-scheme:dark;--line:#2a3443;--mint:#76e1ca;--blue:#93c5ff;--gold:#ffbf84;--mono:"SFMono-Regular",Menlo,Consolas,monospace}
-body{max-width:1060px;padding:24px 38px 60px;font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:#0e1118;color:#dce3f0;line-height:1.85}
-header,main{max-width:840px;margin:auto}
-.top{display:flex;justify-content:space-between;align-items:center;font:12px var(--mono);color:#a5b3c9;border-bottom:1px solid var(--line);padding:6px 0 17px;gap:12px}
-.top b{color:var(--mint);letter-spacing:1.4px}
-h1{font-size:clamp(26px,4.2vw,38px);line-height:1.36;margin:30px 0 10px;letter-spacing:-.025em;text-wrap:balance}
-h2{font-size:22px;color:#eef4ff;border:0;padding:0;line-height:1.5;margin:42px 0 14px;scroll-margin-top:20px}
-h2 small{display:inline-block;font:600 14px var(--mono);letter-spacing:.05em;color:var(--mint);padding-right:12px}
-h3{color:#c9d9ef;line-height:1.55}
-p,li{font-size:16px;color:#c6d0e0}p{margin:14px 0}
-a{color:var(--blue)}a:hover{color:var(--mint)}
-.subtitle,.footer,.vx-env,.vx-hint,.vx-sec,.vx-legend-label,.vx-top-label{color:#9baac1}
-.subtitle{margin:0 0 20px;font-size:13px}
-.jump{display:flex;gap:8px 21px;flex-wrap:wrap;border-block:1px solid var(--line);padding:11px 0;margin:24px 0;font-size:14px}
-code,pre,.vx-line,.vx-val,.vx-panel-title{font-family:var(--mono)}
-code{font-size:.87em;background:#192332;color:#a6ceff;border-radius:4px;overflow-wrap:anywhere}
-pre{border:1px solid var(--line);background:#0a0e15;border-radius:9px;padding:17px 19px;line-height:1.7}
-pre code{font-size:13px;overflow-wrap:normal}
-.comment{color:#8b9bb3}.kw{color:#c8afff}.fn{color:var(--mint)}
-.note,blockquote{border:0;border-left:3px solid var(--mint);background:#121e24;border-radius:0 7px 7px 0;padding:12px 18px;color:#bbd4d9;font-size:15px}
-.scroll{overflow:auto;margin:18px 0;border:1px solid var(--line);border-radius:8px}
-table{margin:0;font-size:14px}th,td{border:0;padding:10px 14px;vertical-align:top}th{background:#1a2331;color:#b6d5fc}td{border-top:1px solid var(--line);background:#131923;color:#c8d3e4}
-.vx,.lab{margin:20px min(0px,max(-72px,calc(50% - 50vw + 25px)));border:1px solid #324158;border-radius:10px;background:#0a0f17;overflow:hidden}
-.vx-code,.vx-line,.vx-val{background-color:#0a0f17}.vx-line{line-height:1.95;min-width:max-content}.vx-ln{color:#7e8ea8}.vx-line.active{border-color:var(--mint);background:#142e33}
-.vx-panel,.vx-top,.vx-legend{background:#131b27}.vx-panel{padding:18px}
-.vx-desc{color:#c5d1e3;font-size:14px}.vx-val{font-size:13px;color:#ffce96}.vx-badge,.vx-sec,.vx-stage{font-size:12px}
-.vx-pid.active,button[aria-pressed=true]:not(.line):not(.vx-line){background:#153337;color:var(--mint);border-color:#4ca695}
-button{font:13px var(--mono);padding:7px 11px;cursor:pointer;color:#cbd7eb;background:#172130;border:1px solid #39475c;border-radius:6px}
-button:hover{border-color:#99caff}button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
-.footer{border-color:var(--line);line-height:2}
-@media(max-width:860px){.vx-code{max-height:270px}.vx-line{line-height:2.25}.vx-panel{padding:14px}.vx-env{margin-left:0}}
-@media(max-width:650px){body{padding:15px 17px 35px}h2{font-size:20px}h3{font-size:17px}p,li{font-size:15px}pre{padding:12px}td,th{padding:8px 10px;min-width:84px}table{font-size:13px}td:first-child{white-space:nowrap}.top{font-size:11px}.vx-top-label{width:100%}.vx-pid{font-size:12px;padding:7px}.vx-hint{padding-bottom:7px}.vx,.lab{margin-inline:-5px}.vx-badge{font-size:11px}.jump{gap:6px 15px}.subtitle{font-size:12px}}
-#plain{color:var(--blue);font-size:14px}summary{cursor:pointer}
-.vx-line.active .vx-ln{color:var(--mint)}.vx-line>span+span{flex-shrink:0}
-#vCopy{float:right;margin-left:10px;color:var(--mint)}#vsrc{display:block}
-.vx-hint{padding:10px 14px;border-bottom:1px solid var(--line)}
-@media(max-width:860px){.vx-code{scrollbar-gutter:stable}.vx-main>.vx-code,.vx-main>.vx-panel{flex:auto}}
-
+html[data-theme=light]{
+  color-scheme:light;
+  --bg:#fafbf9;--sheet:#f0f4f5;--well:#fff;--cell:#e7edf0;--rule:#d0dbe0;
+  --ink:#101f2a;--body:#304453;--sub:#546879;--accent:#00745d;--a:#185fb0;--b:#a54a02;--violet:#6b47a0;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:78px}
+body{margin:0;font:16px/1.95 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--body);-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,pre,figure{margin:0}
+a{color:var(--a);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:5px}
+strong,h1,h2,h3{color:var(--ink)}
+button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
+button,select{cursor:pointer;padding:7px 12px;border:1px solid var(--rule);border-radius:6px;background:var(--sheet);font-size:13px;line-height:1.5;white-space:nowrap}
+button:disabled{cursor:default;opacity:.36}
+button:not(:disabled):hover,select:hover{color:var(--ink);border-color:var(--sub)}
+button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--well));border-color:color-mix(in srgb,var(--accent) 48%,transparent)}
+:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+[hidden]{display:none!important}
+.wrap,.workspace{margin-inline:var(--gutter)}
+main{min-width:0}
+.mast,.trail,.tools,.meta,.readnext,.row,.bar,.group,.steps,.legend,.path{display:flex;align-items:center}
+.mast{height:66px;justify-content:space-between;border-bottom:1px solid var(--rule);font-size:14px}
+.trail{gap:12px}
+.trail svg{width:29px;color:var(--accent)}
+.trail a,.mast .other{color:var(--body);font-weight:550}
+.trail em{color:var(--sub);font-style:normal}
+.trail span{color:var(--sub);font-family:var(--mono)}
+.tools{gap:20px}
+#theme{font:21px/1 var(--mono);width:34px;height:34px;padding:0;background:none;border-radius:50%}
+.hero{display:grid;grid-template-columns:1.4fr 1fr;gap:4%;align-items:center;padding:38px 0 36px}
+.kicker,.example figcaption,.file,.eyebrow,.more small{font:600 12px/1.5 var(--mono);letter-spacing:.1em}
+.kicker{color:var(--accent);display:flex;align-items:center;gap:12px}
+.kicker:before{content:"";width:25px;height:2px;background:currentColor}
+h1{font-size:clamp(35px,4.1vw,53px);line-height:1.25;letter-spacing:-.035em;margin:14px 0 16px;font-weight:720}
+.hero p{line-height:1.85;text-wrap:pretty}
+.meta{gap:9px 16px;flex-wrap:wrap;margin-top:22px;color:var(--sub);font:12px/1.6 var(--mono)}
+.meta a{color:var(--accent);font-family:system-ui}
+.example{--size:clamp(37px,4.15vw,74px);padding:17px 23px 18px;border:1px solid var(--rule);border-radius:13px;background:radial-gradient(color-mix(in srgb,var(--sub) 14%,transparent) .85px,transparent 1px) 0 0/13px 13px, var(--well)}
+.example figcaption{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-weight:450;letter-spacing:.035em}
+.example figcaption b{font:13px system-ui;color:var(--body)}
+.formula{display:flex;align-items:center;justify-content:center;gap:clamp(9px,1.1vw,32px);padding:18px 0 17px;font:20px var(--mono)}
+.arr{display:grid;grid-template-columns:repeat(2,var(--size));gap:4px;position:relative}
+.arr span,.arr button{display:grid;place-items:center;font:500 18px/1 var(--mono);height:calc(var(--size) * .88);border:1px solid var(--rule);background:var(--sheet);color:var(--sub);border-radius:5px;padding:0}
+.arr button{color:var(--ink);border-color:color-mix(in srgb,var(--accent) 35%,var(--rule))}
+.arr .lit,.arr button[aria-pressed=true]{background:color-mix(in srgb,currentColor 15%,var(--well));border-color:currentColor;color:var(--t);font-weight:650}
+.cA{--t:var(--a);color:var(--a)}.cB{--t:var(--b);color:var(--b)}.cC{--t:var(--accent);color:var(--accent)}
+#calc{text-align:center;display:block;font:600 16px/1.5 var(--mono);padding:11px 0 0;border-top:1px solid var(--rule);color:var(--body)}
+.vector .formula{display:grid;grid-template-columns:24px auto;gap:6px 13px;padding:15px 0}
+.vector .arr{grid-template-columns:repeat(5,var(--size))}
+.vector .arr>*{height:33px;font-size:16px}
+.vector .formula b{font-size:15px}
+.sticky{position:sticky;align-self:start;min-width:0;z-index:5;top:0;background:var(--bg);border-block:1px solid var(--rule)}
+.nav{display:flex;gap:clamp(18px,3.2vw,42px);align-items:center;overflow:auto;scrollbar-width:none}
+.nav a{font-size:14px;white-space:nowrap;color:var(--sub);padding:12px 0;border-bottom:2px solid transparent}
+.nav a:hover,.nav a[aria-current]{color:var(--accent);text-decoration:none}
+.nav a[aria-current]{border-color:currentColor}
+.nav a:last-child{margin-left:auto;font-size:17px;padding:7px}
+#progress{position:absolute;height:2px;bottom:-1px;left:0;background:var(--accent);opacity:.45;width:0}
+main>section:not(.lab),.readnext,.refs{width:100%;margin-inline:0}
+main>section{padding-top:46px}
+h2{font-size:clamp(22px,2.35vw,27px);line-height:1.5;letter-spacing:-.02em;text-wrap:pretty}
+h2 small{color:var(--accent);font:500 16px var(--mono);margin-right:15px}
+h3{font-size:18px;line-height:1.65;margin:26px 0 8px}
+p{margin-top:14px;overflow-wrap:anywhere}
+.hero p{margin:0}
+code,pre,samp{font-family:var(--mono)}
+code{font-size:.88em;color:var(--a);background:var(--cell);padding:.13em .35em;border-radius:4px;overflow-wrap:anywhere}
+pre{padding:17px 20px;background:var(--well);border:1px solid var(--rule);border-radius:8px;overflow:auto;font-size:14px;line-height:1.75;margin-top:20px}
+pre code{background:transparent;padding:0;font-size:inherit;color:var(--body)}
+.note{background:color-mix(in srgb,var(--accent) 6%,var(--bg));border-left:3px solid var(--accent);margin-top:20px;padding:14px 19px;font-size:15px}
+.note strong{color:var(--accent)}
+.scroll{margin:20px 0 0;overflow:auto;border:1px solid var(--rule);border-radius:9px}
+table{width:100%;border-collapse:collapse;font-size:14px;text-align:left;line-height:1.7}
+th,td{padding:11px 16px;vertical-align:top}
+th{background:var(--cell);white-space:nowrap;color:var(--ink);font-weight:600}
+td{border-top:1px solid var(--rule)}
+td:first-child{white-space:nowrap;color:var(--ink)}
+tr:hover td{background:var(--sheet)}
+details{margin-top:18px;border:1px solid var(--rule);border-radius:8px;background:var(--well)}
+summary{cursor:pointer;padding:12px 17px;font-size:15px;color:var(--a)}
+details pre{border-width:1px 0 0;margin:0;border-radius:0 0 8px 8px}
+.refs{border-top:1px solid var(--rule);margin-top:42px;padding-top:18px;display:flex;flex-wrap:wrap;gap:8px 19px;color:var(--sub);font-size:14px}
+.readnext{display:flex;justify-content:space-between;align-items:end;padding:30px 0 58px}
+.readnext a{color:var(--body);font-size:14px}.more small{display:block;color:var(--accent);margin-bottom:5px}.more b{font-size:18px;color:var(--ink)}
+.lab{padding-top:22px}
+.console{border:1px solid var(--rule);border-radius:12px;background:var(--well);overflow:hidden}
+.bar,.row{gap:10px;flex-wrap:wrap;padding:12px 16px}
+.bar{justify-content:space-between;border-bottom:1px solid var(--rule);background:var(--sheet)}
+.group,.steps{gap:6px;flex-wrap:wrap}
+.file{color:var(--sub);letter-spacing:0;font-weight:400;margin-right:auto}
+.row{border-bottom:1px solid var(--rule);color:var(--sub);font-size:13px}
+.row label{display:flex;align-items:center;gap:7px}
+.row .pid,.row select,.stat{font:13px/1.5 var(--mono)}
+.row .last{margin-left:auto}
+#slider{width:clamp(84px,13vw,180px);cursor:pointer;margin:0 3px}
+#map{display:flex;align-items:center;justify-content:center;gap:18px;padding:14px 20px;font:13px var(--mono);color:var(--sub);text-align:center}
+#map figure{flex:0 1 21%;min-width:0}
+#map svg{width:100%;display:block;max-height:clamp(81px,7vw,152px);margin:4px 0}
+#map span{font-size:12px;color:var(--body)}
+#summary{font:13px/1.7 var(--mono);text-align:center;color:var(--body);padding:0 12px 12px}
+#mask{padding:18px 18px 14px}
+.maskbars{display:grid;grid-template-columns:repeat(16,1fr);gap:4px}
+.maskbars i{height:16px;background:var(--accent);border-radius:3px}
+.maskbars i.off{background:repeating-linear-gradient(125deg,var(--rule) 0 3px,var(--cell) 3px 6px)}
+.legend{justify-content:space-between;gap:10px;font:12px/1.6 var(--mono);color:var(--sub);margin-top:8px;flex-wrap:wrap}
+.legend strong{color:var(--accent);font-weight:500}
+.duo{display:grid;grid-template-columns:59% 41%;border-top:1px solid var(--rule)}
+#lines{min-width:0;max-height:clamp(430px,53vh,790px);overflow:auto;padding:10px 0;scrollbar-color:var(--rule) transparent;scrollbar-width:thin}
+.line{display:flex;width:100%;white-space:pre-wrap;text-align:left;align-items:start;border:0;padding:3px 15px 3px 0;border-left:3px solid transparent;border-radius:0;font:13px/1.65 var(--mono);background:none;white-space:pre-wrap}
+.line .statement{overflow-wrap:anywhere;min-width:0}
+.line i{flex:0 0 43px;color:var(--sub);font-style:normal;user-select:none;text-align:right;padding-right:14px}
+.line:not(:disabled):hover{background:var(--cell)}
+.line[aria-pressed=true]{border-left-color:var(--accent);color:var(--ink);background:color-mix(in srgb,var(--accent) 12%,var(--well))}
+.line[aria-pressed=true] i{color:var(--accent)}
+.line:focus-visible{outline-offset:-2px}
+.space{height:11px}
+.fn{color:var(--a)}.kw{color:var(--violet)}.num{color:var(--b)}.comment{color:var(--sub)}
+#panel{min-width:0;border-left:1px solid var(--rule);background:var(--sheet);padding:18px 21px;overflow-wrap:anywhere}
+#panel h3{color:var(--accent);font:600 16px/1.5 var(--mono);margin:0 0 14px}
+#panel b{font-size:12px;font-weight:500;color:var(--sub);display:block;margin:12px 0 3px}
+#panel samp{display:block;font:13px/1.65 var(--mono);color:var(--ink)}
+#panel pre{white-space:pre-wrap;line-height:1.75;padding:10px 13px;margin:6px 0;color:var(--b);font-size:14px}
+#panel p{font-size:14px;line-height:1.8;margin-top:12px}
+#panel .excerpt{display:none;font:12px/1.65 var(--mono);color:var(--body)}
+.steps{justify-content:space-between;padding:9px 16px;border-top:1px solid var(--rule);background:var(--sheet);font-size:12px;color:var(--sub)}
+.steps button{background:var(--well)}
+#plain{margin:0;border:0;border-radius:0}
+.enhanced #plain summary{display:none}
+#plain pre{border:0;max-height:75vh;margin:0}
+.jumpLine{color:var(--accent);font-size:14px;background:transparent;margin-top:16px;padding:7px 13px}
+.toc-title{display:none}
+@media(min-width:1050px){
+  .workspace{display:grid;grid-template-columns:clamp(160px,14.4vw,286px) minmax(0,1fr);gap:clamp(28px,3vw,68px);border-top:1px solid var(--rule)}
+  html{scroll-padding-top:28px}
+  .sticky{top:24px;padding-top:18px;border:0;background:none}
+  .nav{display:flex;flex-direction:column;align-items:stretch;gap:1px;overflow:visible;margin:0;border-left:1px solid var(--rule)}
+  .nav a,.nav a:last-child{padding:9px 10px 9px 16px;margin:0 0 0 -1px;line-height:1.6;border:0;border-left:2px solid transparent;font-size:clamp(14px,1vw,17px);white-space:normal}
+  .nav a[aria-current]{border-left-color:var(--accent);background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 8%,transparent),transparent)}
+  .nav a:last-child{margin-top:13px;color:var(--sub);font-size:13px}
+  .nav span{display:inline-block;margin-right:12px;font:12px var(--mono)}
+  .toc-title{display:block;font:12px var(--mono);letter-spacing:.08em;color:var(--sub);margin:0 0 19px 17px}
+  #progress{position:fixed;top:0;bottom:auto;z-index:10;opacity:.9}
+  .line{font-size:clamp(13px,.92vw,17px)}
+  #panel{padding:clamp(19px,1.6vw,36px)}
+  #panel samp,#panel p,#panel pre,pre,table{font-size:clamp(14px,1vw,18px)}
+  #panel b,.row,.steps,.file,.legend,#summary{font-size:clamp(13px,.9vw,16px)}
+  body{font-size:clamp(16px,1.13vw,20px)}
+  .note{font-size:clamp(15px,1.08vw,19px)}
+  h2{font-size:clamp(24px,1.9vw,36px)}
+  .bar button,.row button,.steps button,.row select{font-size:clamp(13px,.9vw,16px)}
+  .hero p{font-size:clamp(16px,1.24vw,22px)}
+}
+@media(max-width:1049px){
+  .sticky{margin-inline:calc(-1 * var(--gutter));width:calc(100% + 2 * var(--gutter))}
+  .nav span{display:none}
+}
+@media(max-width:950px){
+  .hero{gap:3%;grid-template-columns:1fr 1fr;padding:38px 0}
+  .example{padding-inline:13px;--size:clamp(34px,4.4vw,43px)}
+  .formula{gap:8px;font-size:16px}
+  .duo{grid-template-columns:53% 47%}
+  .line{font-size:12px}.line i{flex-basis:32px;padding-right:9px}
+  .nav{gap:21px}.row .last{margin-left:0}
+}
+@media(max-width:760px){
+  .mast{height:56px;font-size:13px}.tools,.trail{gap:9px}.trail span,.trail em{display:none}
+  .hero{grid-template-columns:1fr;gap:23px;padding:28px 0 25px}
+  .meta{margin-top:12px;gap:6px 13px}
+  .example{--size:clamp(31px,9.4vw,48px);padding:14px clamp(9px,3vw,24px)}
+  .formula{gap:clamp(5px,1.8vw,14px)}
+  .arr button,.arr span{font-size:16px}.vector .arr>*{height:30px}.example figcaption,.example figcaption b{font-size:11px}
+  #calc{font-size:14px}.nav{gap:20px}.nav a{font-size:13px}.nav a:last-child{display:none}
+  .nav::-webkit-scrollbar{display:none}
+  body{font-size:15.5px;line-height:1.9}h1{margin:9px 0 12px}
+  main>section{padding-top:33px}.lab{margin-inline:-6px;padding-top:15px}
+  .duo{grid-template-columns:1fr}#lines{max-height:clamp(155px,28vh,230px)}
+  #panel{border-left:none;border-top:1px solid var(--rule);padding:13px 15px}
+  #panel h3{margin:0 0 6px;font-size:15px}#panel .excerpt{display:block}
+  #panel b{margin:8px 0 2px}#panel p{margin-top:8px}
+  .line{padding:6px 11px 6px 0}.steps{padding:8px 11px}
+  .steps span,.file{display:none}.row,.bar{padding:10px;gap:8px}
+  button,select,.row .pid,.row select{padding:7px 9px;font-size:12px}
+  .row .group{gap:5px}.stat{font-size:12px}
+  #map{padding:12px 7px;gap:5px;font-size:11px}#map span{font-size:11px}
+  #summary{font-size:12px}#mask{padding:12px}.maskbars{gap:2px}
+  .legend{font-size:11px;gap:4px 12px}.note{padding:10px 13px}
+  pre{font-size:12px;padding:13px}table{font-size:13px}
+  th,td{padding:9px 11px;min-width:78px}.more b{font-size:16px}
+}
+@media(max-width:375px){.example{--size:9vw}.formula{gap:4px}.arr{gap:2px}.vector .arr{gap:5px}#calc{font-size:12px}.bar button,.row .pid{padding-inline:7px}.meta{font-size:11px}.tools{gap:5px}}
+@media print{.mast,.sticky,.bar,#interactive,.readnext,.jumpLine{display:none!important}.hero{display:block}.example{margin-top:24px}.console,.scroll,pre{overflow:visible;max-height:none!important}pre{white-space:pre-wrap;overflow-wrap:anywhere}main,.wrap{width:100%}h2,h3{break-after:avoid}}
+#wide{display:none}
+@media(min-width:1050px){
+ #wide{display:block;font-size:13px;padding:6px 12px;background:transparent}
+ body.expanded .workspace{display:block;border:0}
+ body.expanded .sticky{top:0;background:var(--bg);padding:0;border-block:1px solid var(--rule)}
+ body.expanded .toc-title{display:none}
+ body.expanded .nav{flex-direction:row;align-items:center;border:0;gap:clamp(20px,2.4vw,55px)}
+ body.expanded .nav a{margin:0;padding:13px 0;border:0;border-bottom:2px solid transparent;background:none}
+ body.expanded .nav a[aria-current]{border-bottom-color:var(--accent)}
+ body.expanded .nav a:last-child{margin-left:auto}
+ body.expanded #progress{position:absolute;bottom:-1px;top:auto}
+ html:has(body.expanded){scroll-padding-top:70px}
+}
+@media(min-width:1050px) and (max-height:520px){.sticky{max-height:calc(100vh - 42px);overflow:auto}}
+@media(min-width:761px) and (max-width:1049px){.example{--size:clamp(31px,4vw,42px);padding-inline:10px}.formula{gap:7px}}
+@media(max-width:760px){.hero .example{padding-inline:8px}.nav a{padding-block:11px}}
+@media(max-width:349px){.trail svg{width:21px}.mast{font-size:12px}.trail,.tools{gap:5px}.formula{gap:3px}.arr button,.arr span{font-size:14px}}
 </style>
 </head>
-<body>
-<main><div class="top"><b>LEETGPU / 01</b><a href="matrix-multiplication-triton.html">下一篇 · 矩阵乘法 →</a></div>
+<body id="top" class="vector expanded">
+<header class="wrap mast">
+<div class="trail"><svg viewBox="0 0 30 26" aria-hidden="true" fill="currentColor"><path d="M0 6 14 0l14 6-14 6z"/><path d="m0 13 4-2 10 4 10-4 4 2-14 6z" opacity=".72"/><path d="m0 20 4-2 10 4 10-4 4 2-14 6z" opacity=".44"/></svg>
+<a href="https://baolongsun.github.io/ai-infra/">Baolong · AI Infra</a><em>/</em><span>LeetGPU</span></div>
+<div class="tools"><a class="other" href="matrix-multiplication-triton.html">下一篇 · 矩阵乘法 →</a><button id="wide">侧栏目录</button><button id="theme" aria-label="切换主题">☼</button></div>
+</header>
+<div class="wrap hero">
+<div><div class="kicker">LEETGPU　01　/　VECTOR ADDITION</div>
+<h1>用 Triton 实现向量加法</h1><p>2500 万个元素，每块处理 1024 个。最后一块只剩 64 个有效位置，另外 960 个位置怎么处理？从一行加法看懂 Triton 的下标和掩码。</p>
+<div class="meta"><time>2026-12-28</time><span>Triton 3.6.0</span><span>Tesla T4</span><a href="https://leetgpu.com/challenges/vector-addition">查看原题 ↗</a></div></div>
+<figure class="example"><figcaption><span>C[i] = A[i] + B[i]</span><b>点击最后一行的数查看计算过程</b></figcaption>
+<div class="formula"><b class="cA">A</b><div class="arr cA"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div><b class="cB">B</b><div class="arr cB"><span>5</span><span>4</span><span>7</span><span>8</span><span>2</span></div><b class="cC">C</b><div class="arr cC"><button aria-label="C[0] = 6">6</button><button aria-label="C[1] = 6">6</button><button aria-label="C[2] = 10">10</button><button aria-label="C[3] = 12">12</button><button aria-label="C[4] = 7">7</button></div></div><output id="calc" aria-live="polite">C[2] = 3 + 7 = 10</output></figure>
+</div>
+<div class="workspace">
+<aside class="sticky"><div class="toc-title">本篇目录</div><nav class="nav wrap" aria-label="章节"><a data-chapter href="#s1"><span>01</span>下标分配</a><a data-chapter href="#s2"><span>02</span>逐行讲解</a><a data-chapter href="#s3"><span>03</span>尾块掩码</a><a data-chapter href="#s4"><span>04</span>对齐提示</a><a data-chapter href="#s5"><span>05</span>CUDA 对照</a><a data-chapter href="#s6"><span>06</span>带宽与成绩</a><a href="#top">↑ 回到顶部</a></nav><div id="progress"></div></aside>
+<main>
+<section id="s1"><h2><small>01</small>一个 program 负责哪段下标</h2>
+<p>输入是两个长度为 N 的 float32 向量，计算 <code>C[i] = A[i] + B[i]</code>。平台已经分配好 GPU 张量，保留 <code>solve(a, b, c, N)</code> 的函数签名，把结果写入 c。N 的范围为 1 到 10⁸，题目要求使用原生算子。</p>
+<p>我把向量切成每块 1024 个元素。<code>tl.program_id(0)</code> 选出一块，<code>tl.arange(0, 1024)</code> 给出块内的 1024 个偏移。两者组合，就能一次算出这一块的全局下标。</p>
+<pre><code>offs = pid * 1024 + tl.arange(0, 1024)
+grid = (triton.cdiv(25_000_000, 1024),)   <span class="comment"># (24415,)</span></code></pre>
+<div class="scroll"><table><tr><th>pid</th><th>起始下标</th><th>块内最后一个下标</th><th>有效元素</th></tr>
+<tr><td>0</td><td>0</td><td>1,023</td><td>1,024</td></tr>
+<tr><td>1</td><td>1,024</td><td>2,047</td><td>1,024</td></tr>
+<tr><td>24,414</td><td>24,999,936</td><td>25,000,959</td><td><strong>64</strong></td></tr></table></div>
+</section>
+<section id="s2"><h2><small>02</small>逐行看下标、掩码和读写</h2>
+<p>先看尾块的第 12 行。绿色表示有效位置，斜纹表示被屏蔽的位置。切换到 pid = 0，观察同一行的变化，再点第 13～15 行，跟踪一次完整读写。</p>
+</section>
+<div id="lab" class="lab"><div class="console">
+<div class="bar"><span class="file">solution.py</span>
+<div class="group"><button id="explain">逐行讲解</button><button id="full">完整源码</button></div>
+<button id="copy" aria-live="polite">复制代码</button></div>
+<div id="interactive" hidden><div class="row"><span>选择 program</span><div class="group">
+<button class="pid" data-pid="0">pid = 0</button><button class="pid" data-pid="1">pid = 1</button><button class="pid" data-pid="24414">尾块 · 24414</button>
+</div><span class="last stat">N = 25,000,000　B = 1024</span></div>
+<div id="mask"><div id="bars" class="maskbars" aria-hidden="true"></div>
+<div class="legend"><span id="interval"></span><span>每段 64 个位置</span><strong id="counts"></strong></div></div>
+<div class="duo"><div id="lines" aria-label="点选代码行"></div><aside id="panel" aria-live="polite"></aside></div>
+<div class="steps"><button id="prev">← 上一行</button><span id="counter"></span><button id="next">下一行 →</button></div></div>
+<details open id="plain"><summary>完整源码</summary><pre><code id="src">import torch
+import triton
+import triton.language as tl
 
-<h1>Vector Addition<br>用 Triton 实现两个向量相加</h1>
-<p class="subtitle">2026-12-28 · LeetGPU 刷题记录 · Easy · Triton 3.6.0 · NVIDIA Tesla T4</p>
 
-<p>两个长度为 2500 万的向量相加，每个 program 处理 1024 个位置。最后一个 program 只剩 <strong>64 个有效元素</strong>，其余 960 个位置怎么办？这篇从 <a href="https://leetgpu.com/challenges/vector-addition">Vector Addition</a> 的一行加法出发，跟着下标走一遍读、算、写的过程。</p>
-
-<nav class="jump" aria-label="文章导航"><a href="#s1">题目</a><a href="#s3">Triton 代码</a><a href="#s4">逐行查看</a><a href="#s5">CUDA 对照</a><a href="#s7">T4 成绩</a></nav>
-<h2 id="s1"><small>01</small>题目与评测设置</h2>
-<ul>
-<li>输入 <code>A</code>、<code>B</code>，输出 <code>C</code>，均为 GPU 上的 float32 张量，长度 <code>N</code>；要求 <code>C[i] = A[i] + B[i]</code></li>
-<li>约束：<code>1 ≤ N ≤ 1e8</code>；不允许外部库，<code>solve</code> 签名不能改</li>
-<li>Triton 环境下 <code>solve(a, b, c, N)</code> 收到的是 <code>torch.Tensor</code>（CUDA 环境则是裸 device 指针）</li>
-<li>性能按 <code>N = 25,000,000</code> 在 Tesla T4 上测</li>
-</ul>
-
-<h2 id="s2"><small>02</small>先算账：为什么这是纯带宽题</h2>
-<p>25M 个元素 × 3 个数组（读 A、读 B、写 C）× 4 字节 ≈ <strong>300 MB</strong> 数据搬运。T4 显存带宽标称 320 GB/s，理论下限约 <strong>0.94 ms</strong>。计算本身只有一次浮点加法，完全不值钱——kernel 快不快，就看能不能把带宽吃满。而吃满带宽的关键是<strong>向量化访存</strong>：让每条 load/store 指令搬 128 bit（4 个 float），而不是 32 bit。</p>
-
-<h2 id="s3"><small>03</small>Triton 解答<button id="vCopy">复制代码</button></h2>
-<pre><code id="vsrc"><span class="kw">import</span> torch
-<span class="kw">import</span> triton
-<span class="kw">import</span> triton.language <span class="kw">as</span> tl
-
-
-<span class="fn">@triton.jit</span>
-<span class="kw">def</span> <span class="fn">vector_add_kernel</span>(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):
-    pid = tl.program_id(axis=<span class="num">0</span>)
-    offs = pid * BLOCK_SIZE + tl.arange(<span class="num">0</span>, BLOCK_SIZE)
-    <span class="comment"># 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存</span>
+@triton.jit
+def vector_add_kernel(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):
+    pid = tl.program_id(axis=0)
+    offs = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    # 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存
     offs = tl.max_contiguous(tl.multiple_of(offs, BLOCK_SIZE), BLOCK_SIZE)
     mask = offs &lt; n_elements
     x = tl.load(a + offs, mask=mask)
@@ -160,278 +280,36 @@ button:hover{border-color:#99caff}button:focus-visible,[tabindex]:focus-visible{
     tl.store(c + offs, x + y, mask=mask)
 
 
-<span class="comment"># a, b, c are tensors on the GPU</span>
-<span class="kw">def</span> <span class="fn">solve</span>(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):
-    BLOCK_SIZE = <span class="num">1024</span>
+# a, b, c are tensors on the GPU
+def solve(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):
+    BLOCK_SIZE = 1024
     grid = (triton.cdiv(N, BLOCK_SIZE),)
-    vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=<span class="num">4</span>)</code></pre>
-
-<p>没有 <code>threadIdx</code>、没有边界 if、没有尾部标量循环——这些全部由编译器代劳。下面把每个变量的取值掰开看。</p>
-
-<h2 id="s4"><small>04</small>逐行详解：每个变量到底取什么值（交互版）</h2>
-<p>用实际评测规模 <code>N = 25,000,000</code>、<code>BLOCK_SIZE = 1024</code> 代入。</p>
-
-<!-- ===== 交互式逐行数据视图 ===== -->
-
-
-<div class="vx" id="vx">
-  <div class="vx-top">
-    <span class="vx-top-label">选一个 program 看实际取值：</span>
-    <button class="vx-pid active" data-pid="0">pid = 0</button>
-    <button class="vx-pid" data-pid="1">pid = 1</button>
-    <button class="vx-pid" data-pid="24414">pid = 24414（尾块）</button>
-    <span class="vx-env">N = 25,000,000 · BLOCK_SIZE = 1024 · num_warps = 4（128 线程/program）</span>
-  </div>
-  <div class="vx-hint">试试选中尾块，再点第 12 行 mask。切换 pid 后，当前行的取值和说明会一起更新。</div>
-  <div class="vx-main">
-    <div class="vx-code" id="vxCode"></div>
-    <div class="vx-panel" id="vxPanel" aria-live="polite"></div>
-  </div>
-  <div class="vx-legend">
-    <span class="vx-legend-label">存储位置图例：</span>
-    <span class="vx-badge vx-loc-cpu">CPU 内存（host）</span>
-    <span class="vx-badge vx-loc-hbm">显存（T4 · GDDR6）</span>
-    <span class="vx-badge vx-loc-cache">L2 / L1 缓存</span>
-    <span class="vx-badge vx-loc-reg">寄存器 / 谓词寄存器</span>
-    <span class="vx-badge vx-loc-ct">编译期（IR / 常量，无运行时数据）</span>
-  </div>
-</div>
-
-<script>
-(function () {
-  const copy = document.getElementById('vCopy');
-  copy.onclick=async function(){
-    const code=document.getElementById('vsrc');
-    try { await navigator.clipboard.writeText(code.textContent); copy.textContent='已复制'; }
-    catch(e){const r=document.createRange();r.selectNodeContents(code);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);copy.textContent='请手动复制';}
-    setTimeout(()=>copy.textContent='复制代码',2500);
-  };
-  var N = 25000000, B = 1024;
-  var LOC = { cpu: 'CPU 内存', hbm: 'GPU 显存', cache: 'L2/L1', reg: '寄存器', ct: '编译期' };
-  var STAGES = [['cpu','CPU 内存'],['hbm','显存'],['cache','L2/L1'],['reg','寄存器']];
-
-  function s(pid) { return pid * B; }
-  function offsPrev(pid) {
-    var a = s(pid);
-    var t = '[' + a.toLocaleString('en-US') + ', ' + (a+1).toLocaleString('en-US') + ', ' + (a+2).toLocaleString('en-US') + ', …, ' + (a+1022).toLocaleString('en-US') + ', ' + (a+1023).toLocaleString('en-US') + ']';
-    if (pid === 24414) t += '\n⚠ 只有前 64 个 (< 25,000,000) 有效，后 960 个越界';
-    return t;
-  }
-  function maskPrev(pid) {
-    return pid === 24414
-      ? '[True × 64, False × 960]\n25,000,000 = 24414 × 1024 + 64，尾块只有 64 个有效元素'
-      : '[True, True, …, True]（1024 个全 True）';
-  }
-  function loadPrev(pid, name) {
-    var a = s(pid);
-    var t = '[' + name + '[' + a.toLocaleString('en-US') + '], ' + name + '[' + (a+1).toLocaleString('en-US') + '], …, ' + name + '[' + (a+1023).toLocaleString('en-US') + ']]\n（具体数值是显存里的随机 float32）';
-    if (pid === 24414) t += '\nmask=False 的 960 个位置 不读显存，值为未定义';
-    return t;
-  }
-  function storePrev(pid) {
-    var a = s(pid);
-    var t = 'C[' + a.toLocaleString('en-US') + ' .. ' + (a+1023).toLocaleString('en-US') + '] ← A[…] + B[…]';
-    t += pid === 24414 ? '\n只有前 64 个位置 真正写入显存，其余被谓词拦截' : '\n1024 个 float 全部写入显存';
-    return t;
-  }
-
-  // 每行：n=行号, html=高亮代码, info=数据卡片（null 表示空行）
-  var LINES = [
-    { n: 1, html: '<span class="kw">import</span> torch', info: {
-      title: 'import torch', loc: ['cpu'], shape: '—', dtype: 'Python 模块', scope: 'host 进程',
-      val: function(){ return 'torch 模块对象，加载在 CPU 内存的 Python 进程里'; },
-      dist: '与 GPU 无关', desc: '发生在 CPU 上的 Python import。这里只是让 <code>torch.Tensor</code> 类型可用，没有任何 GPU 操作。' } },
-    { n: 2, html: '<span class="kw">import</span> triton', info: {
-      title: 'import triton', loc: ['cpu'], shape: '—', dtype: 'Python 模块', scope: 'host 进程',
-      val: function(){ return 'triton 编译器框架，驻留 CPU 内存'; },
-      dist: '与 GPU 无关', desc: 'Triton 的 JIT 编译器本体跑在 CPU 上：它把 kernel 编译成 PTX/SASS，再驱动 GPU 执行。' } },
-    { n: 3, html: '<span class="kw">import</span> triton.language <span class="kw">as</span> tl', info: {
-      title: 'import triton.language as tl', loc: ['cpu', 'ct'], shape: '—', dtype: 'DSL 算子库', scope: 'host / 编译期',
-      val: function(){ return 'tl.* 算子只在编译 kernel 时被求值展开'; },
-      dist: '与运行时数据无关', desc: '<code>tl.load / tl.store / tl.arange</code> 等是 DSL 算子，编译期被翻译成 GPU 指令，本身不占运行时存储。' } },
-    { n: 4, html: '', info: null },
-    { n: 5, html: '', info: null },
-    { n: 6, html: '<span class="fn">@triton.jit</span>', info: {
-      title: '@triton.jit', loc: ['ct'], shape: '—', dtype: '装饰器', scope: '编译期',
-      val: function(){ return '无运行时取值。首次调用时触发：Triton IR → LLVM IR → PTX → SASS'; },
-      dist: '编译产物（机器码）驻留显存/驱动', desc: '把下面的函数标记为 GPU kernel。真正的编译发生在第一次 launch 时，按 constexpr 组合缓存。' } },
-    { n: 7, html: '<span class="kw">def</span> <span class="fn">vector_add_kernel</span>(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):', info: {
-      title: 'kernel 签名：参数都放在哪？', loc: ['hbm', 'reg', 'ct'], shape: '3×ptr64 + 标量 + constexpr', dtype: 'ptr / int32 / 常量', scope: '每 program',
-      val: function(){ return 'a, b, c  = 64-bit 指针 → 指向显存中 A/B/C 的首地址\nn_elements = 25,000,000（int32 标量）\nBLOCK_SIZE = 1024（constexpr，直接编进指令，不占参数）'; },
-      dist: '指针/标量经 kernel 参数空间（constant bank）读入寄存器', desc: '张量数据本体在显存（各 ~95.4 MiB），kernel 收到的只是地址。<code>tl.constexpr</code> 参数是编译期常量，会被常量折叠。' } },
-    { n: 8, html: '    pid = tl.program_id(axis=<span class="num">0</span>)', info: {
-      title: 'pid = tl.program_id(axis=0)', loc: ['reg'], shape: '标量（每 program 1 个）', dtype: 'int32', scope: 'per-program',
-      val: function(pid){ return String(pid) + '   （取值范围 0 ~ 24414）'; },
-      dist: '读特殊寄存器 %ctaid.x，program 内 128 个线程读到同一个值', desc: 'program 编号，相当于 CUDA 的 <code>blockIdx.x</code>。这是"分工"的唯一依据。' } },
-    { n: 9, html: '    offs = pid * BLOCK_SIZE + tl.arange(<span class="num">0</span>, BLOCK_SIZE)', info: {
-      title: 'offs = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)', loc: ['reg'], shape: '[1024] 向量', dtype: 'int32', scope: 'per-program',
-      val: offsPrev,
-      dist: '摊到 128 个线程：平均每线程 8 个逻辑下标，地址计算可以合并', desc: '核心行：<code>tl.arange</code> 是编译期模板 [0..1023]，加上标量 pid×1024 广播成整段全局下标。Triton 的一个变量 = 一整块数据，不是单个线程的单个值。' } },
-    { n: 10, html: '    <span class="comment"># 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存</span>', info: {
-      title: '（注释行）', loc: ['ct'], shape: '—', dtype: '—', scope: '—',
-      val: function(){ return '注释不产生任何数据或指令'; },
-      dist: '—', desc: '解释下一行的作用。' } },
-    { n: 11, html: '    offs = tl.max_contiguous(tl.multiple_of(offs, BLOCK_SIZE), BLOCK_SIZE)', info: {
-      title: 'tl.multiple_of / tl.max_contiguous（编译器提示）', loc: ['ct'], shape: '[1024]（原样不动）', dtype: 'int32 + IR 属性', scope: '编译期',
-      val: function(pid){ return '数值完全不变：\n' + offsPrev(pid) + '\n变化的是 IR 上的两条元数据：起点 % 1024 == 0、连续长度 1024'; },
-      dist: '不生成指令、不占寄存器', desc: '给编译器递证据："下标连续且对齐"。编译器可能据此使用 128-bit 的 <code>ld.global.v4.f32</code>。删掉结果照样对，只是可能变慢。' } },
-    { n: 12, html: '    mask = offs &lt; n_elements', info: {
-      title: 'mask = offs < n_elements', loc: ['reg'], shape: '[1024] 向量', dtype: 'bool（谓词）', scope: 'per-program',
-      val: maskPrev,
-      dist: '比较结果通常用谓词表示，连续元素可能共用谓词', desc: '逐元素判断越界。mask=False 的位置 load 不读、store 不写——这一行替代了 CUDA 里的尾部标量循环。' } },
-    { n: 13, html: '    x = tl.load(a + offs, mask=mask)', info: {
-      title: 'x = tl.load(a + offs, mask=mask)', loc: ['hbm', 'cache', 'reg'], shape: 'a+offs: [1024]×ptr64 → x: [1024]', dtype: 'ptr64 → float32', scope: 'per-program',
-      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：显存 → L2 →（L1）→ 寄存器' },
-      val: function(pid){ return 'a + offs（逻辑上的 1024 个地址）：\n[&A[' + s(pid).toLocaleString('en-US') + '], &A[' + (s(pid)+1).toLocaleString('en-US') + '], …]\n\nx（加载后，寄存器里的 1024 个 float）：\n' + loadPrev(pid, 'A'); },
-      dist: '若采用四元素向量化，每线程平均 2 条 ld.global.v4.f32（128-bit 宽加载），共 8 个 float 入 8 个寄存器', desc: '指针算术在寄存器里完成；真正的数据从显存经 L2 搬进寄存器。这就是带宽账里"读 A"的 100 MB。' } },
-    { n: 14, html: '    y = tl.load(b + offs, mask=mask)', info: {
-      title: 'y = tl.load(b + offs, mask=mask)', loc: ['hbm', 'cache', 'reg'], shape: 'b+offs: [1024]×ptr64 → y: [1024]', dtype: 'ptr64 → float32', scope: 'per-program',
-      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：显存 → L2 →（L1）→ 寄存器' },
-      val: function(pid){ return loadPrev(pid, 'B'); },
-      dist: '若采用四元素向量化，每线程平均 2 条 ld.global.v4.f32，8 个 float 入另外 8 个寄存器', desc: '与上一行完全对称，"读 B"的 100 MB。x、y 随后参与加法。' } },
-    { n: 15, html: '    tl.store(c + offs, x + y, mask=mask)', info: {
-      title: 'tl.store(c + offs, x + y, mask=mask)', loc: ['reg', 'cache', 'hbm'], shape: 'x+y: [1024] → C 的一段', dtype: 'float32', scope: 'per-program',
-      path: { on: ['reg', 'cache', 'hbm'], dir: '←', label: 'store：寄存器 → L2 → 显存' },
-      val: storePrev,
-      dist: 'FADD 在寄存器里逐元素相加 → 向量化时可用 st.global.v4.f32 写回', desc: '加法本身（FADD）几乎免费；贵的是把 100 MB 结果写回 显存。谓词保证尾块只写有效的 64 个。' } },
-    { n: 16, html: '', info: null },
-    { n: 17, html: '', info: null },
-    { n: 18, html: '<span class="comment"># a, b, c are tensors on the GPU</span>', info: {
-      title: '（注释行）', loc: ['ct'], shape: '—', dtype: '—', scope: '—',
-      val: function(){ return '注释不产生任何数据或指令'; },
-      dist: '—', desc: '提醒：solve 收到的张量数据已经在显存里，不需要（也不应该）再做 H2D 拷贝。' } },
-    { n: 19, html: '<span class="kw">def</span> <span class="fn">solve</span>(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):', info: {
-      title: 'solve 签名：Tensor 对象 vs 张量数据', loc: ['cpu', 'hbm'], shape: 'a/b/c: (25000000,) · N: 标量', dtype: 'float32 / int', scope: 'host',
-      path: { on: ['cpu', 'hbm'], dir: '→', label: 'Tensor 元数据在 CPU，data_ptr 指向 显存' },
-      val: function(){ return 'a（CPU 里的 Python 对象）:\n  shape=(25000000,), dtype=float32, device=cuda:0\n  data_ptr() → 显存地址，数据本体 ~95.4 MiB 在显存\nN = 25,000,000（CPU 上的 Python int）'; },
-      dist: 'Tensor 壳在 CPU 内存，数据在显存', desc: '<code>torch.Tensor</code> 是"CPU 上的元数据 + 指向显存的指针"。kernel launch 时只把 data_ptr 传过去。' } },
-    { n: 20, html: '    BLOCK_SIZE = <span class="num">1024</span>', info: {
-      title: 'BLOCK_SIZE = 1024', loc: ['cpu', 'ct'], shape: '标量', dtype: 'int', scope: 'host → 编译期',
-      val: function(){ return '1024（CPU 上的 Python int，作为 constexpr 传入后编进指令）'; },
-      dist: '编译期常量折叠，运行时不占存储', desc: '每个 program 负责的元素数。可调：1024 → 2048/4096，配合 num_warps 一起调。' } },
-    { n: 21, html: '    grid = (triton.cdiv(N, BLOCK_SIZE),)', info: {
-      title: 'grid = (triton.cdiv(N, BLOCK_SIZE),)', loc: ['cpu'], shape: 'tuple，长度 1', dtype: 'int', scope: 'host',
-      val: function(){ return '(24415,)   ← ceil(25,000,000 / 1024)'; },
-      dist: 'launch 配置，存在于 CPU', desc: '要启动的 program 数。24415 个 program 会被 GPU 调度器分批派到 40 个 SM 上。' } },
-    { n: 22, html: '    vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=<span class="num">4</span>)', info: {
-      title: 'kernel launch', loc: ['cpu', 'hbm', 'reg'], shape: 'grid=(24415,) × 128 线程', dtype: '—', scope: 'host → device',
-      path: { on: ['cpu', 'hbm', 'reg'], dir: '→', label: 'CPU 发起 launch → GPU 执行，参数经 constant bank 入寄存器' },
-      val: function(){ return '首次调用：JIT 编译（CPU）→ 装载 SASS → launch\n之后每次：直接 launch，开销 ~µs 级\n每个 program：4 warps × 32 = 128 线程，处理 1024 个元素'; },
-      dist: '24415 个 program 排队上 SM；T4 共 40 个 SM', desc: 'CPU 把指针和标量打包成 kernel 参数并发起启动；真正的计算和数据搬运全部在 GPU 上发生。' } }
-  ];
-
-  var codeEl = document.getElementById('vxCode');
-  var panelEl = document.getElementById('vxPanel');
-  var curPid = 0, curIdx = 8; // 默认选中 offs 行
-
-  LINES.forEach(function (l, i) {
-    var div = document.createElement('div');
-    div.className = 'vx-line' + (l.info ? '' : ' blank');
-    div.innerHTML = '<span class="vx-ln">' + l.n + '</span><span>' + (l.html || ' ') + '</span>';
-    if (l.info) {
-      div.setAttribute('data-i', i);
-      div.tabIndex = 0;
-      div.setAttribute('role','button');
-      div.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();div.click();}});
-      div.addEventListener('click', function () { curIdx = i; render(); });
-    }
-    codeEl.appendChild(div);
-  });
-
-  function badge(loc) { return '<span class="vx-badge vx-loc-' + loc + '">' + LOC[loc] + '</span>'; }
-
-  function render() {
-    var lines = codeEl.children;
-    for (var i = 0; i < lines.length; i++) lines[i].classList.toggle('active', i === curIdx);
-    var info = LINES[curIdx].info;
-    var h = '<div class="vx-panel-title">L' + LINES[curIdx].n + ' · ' + info.title + '</div>';
-    h += '<div class="vx-badges">' + info.loc.map(badge).join('') +
-         '<span class="vx-badge vx-meta">维度 ' + info.shape + '</span>' +
-         '<span class="vx-badge vx-meta">' + info.dtype + '</span>' +
-         '<span class="vx-badge vx-meta">' + info.scope + '</span></div>';
-    if (info.path) {
-      h += '<div class="vx-sec">数据通路 · ' + info.path.label + '</div><div class="vx-path">';
-      STAGES.forEach(function (st, k) {
-        if (k) h += '<span class="vx-arrow">' + (info.path.dir === '←' ? '←' : '→') + '</span>';
-        var on = info.path.on.indexOf(st[0]) >= 0;
-        h += '<span class="vx-stage vx-loc-' + st[0] + (on ? ' on' : '') + '">' + st[1] + '</span>';
-      });
-      h += '</div>';
-    }
-    h += '<div class="vx-sec">当前取值（pid = ' + curPid + '）</div><pre class="vx-val">' + info.val(curPid) + '</pre>';
-    h += '<div class="vx-sec">线程级分布</div><p class="vx-desc">' + info.dist + '</p>';
-    h += '<div class="vx-sec">说明</div><p class="vx-desc">' + info.desc + '</p>';
-    panelEl.innerHTML = h;
-  }
-
-  document.querySelectorAll('.vx-pid').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      document.querySelectorAll('.vx-pid').forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      curPid = parseInt(btn.getAttribute('data-pid'), 10);
-      render();
-    });
-  });
-
-  render();
-})();
-</script>
-<!-- ===== /交互式逐行数据视图 ===== -->
-
-
-<h3>4.1 全局：grid 怎么划分</h3>
-<pre><code>grid = (triton.cdiv(N, BLOCK_SIZE),)   <span class="comment"># cdiv(25_000_000, 1024) = 24415</span></code></pre>
-<p>启动 <strong>24415 个 program</strong>（可类比 24415 个 CUDA block），每个 program 负责结果向量 C 中连续的 1024 个元素。</p>
-
-<h3>4.2 pid —— 标量</h3>
-<p><code>pid = tl.program_id(axis=0)</code>：当前 program 的编号，取值 <code>0 ~ 24414</code>。每个 program 拿到一个不同的值，这就是"分工"的依据，相当于 CUDA 的 <code>blockIdx.x</code>。</p>
-
-<h3>4.3 tl.arange(0, BLOCK_SIZE) —— 编译期常量向量</h3>
-<p><code>[0, 1, 2, ..., 1023]</code>，所有 program 里都一样，相当于"块内偏移模板"。</p>
-
-<h3>4.4 offs —— 向量（1024 个 int），整段代码的核心</h3>
-<p><code>offs = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)</code>：当前 program 负责的<strong>全局下标</strong>。</p>
-<div class="scroll"><table>
-<tr><th>pid</th><th>offs 取值</th></tr>
-<tr><td>0</td><td>[0, 1, ..., 1023]</td></tr>
-<tr><td>1</td><td>[1024, 1025, ..., 2047]</td></tr>
-<tr><td>2</td><td>[2048, ..., 3071]</td></tr>
-<tr><td>...</td><td>...</td></tr>
-<tr><td>24414（最后一个）</td><td>[24,999,936, ..., 25,000,959] ← 注意尾部越界了</td></tr>
-</table></div>
-<div class="note"><strong>关键点：</strong>Triton 里一个变量可以代表一整块数据。<code>offs</code> 不是 1 个数，而是 1024 个数的向量，后面的加载/加法/存储都是对这 1024 个元素"整块"操作的——块内怎么分给线程由编译器决定，你不用写 <code>threadIdx</code>。</div>
-
-<h3>4.5 tl.multiple_of / tl.max_contiguous —— 不改变任何取值！</h3>
-<p>这两行是<strong>纯编译器提示</strong>，offs 的数值原样不动：</p>
-<ul>
-<li><code>tl.multiple_of(offs, 1024)</code>：告诉编译器"这组下标的起点是 1024 的倍数"（确实如此：起点 = pid × 1024）</li>
-<li><code>tl.max_contiguous(offs, 1024)</code>：告诉编译器"这 1024 个下标是连续的"</li>
-</ul>
-<p>编译器可以利用这些信息做向量化，也可能从原公式自行推导。<strong>删去提示不会改变这里的计算结果。</strong> 是否生成宽访存还取决于指针对齐和线程布局。</p>
-
-<h3>4.6 mask —— 向量（1024 个 bool）</h3>
-<p><code>mask = offs &lt; n_elements</code>：逐个下标判断是否越界。因为 <code>25,000,000 = 24414 × 1024 + 64</code>，最后一块只有 64 个有效元素：</p>
-<div class="scroll"><table>
-<tr><th>pid</th><th>mask 取值</th></tr>
-<tr><td>0 ~ 24413</td><td>全部 True（整块 1024 个都有效）</td></tr>
-<tr><td>24414</td><td>前 64 个 True，后 960 个 False</td></tr>
-</table></div>
-<p><code>mask=False</code> 的位置 load 不读、store 不写，不会越界访问——这就是 Triton 替代 CUDA 里"尾部标量循环"的写法。</p>
-
-<h3>4.7 a + offs、x、y、x + y、tl.store</h3>
-<ul>
-<li><code>a + offs</code>：指针算术，基址加 1024 个偏移，得到 1024 个指向 <code>a[offs[i]]</code> 的指针（向量）</li>
-<li><code>x = tl.load(a + offs, mask=mask)</code>：x[i] = A[offs[i]]，mask 为 False 的位置是未定义值，若要补零需显式指定 <code>other=0.0</code>；y 同理</li>
-<li><code>x + y</code>：逐元素加出 1024 个 float</li>
-<li><code>tl.store(c + offs, x + y, mask=mask)</code>：写回 C[offs[i]]，同样只写 mask 为 True 的位置</li>
-</ul>
-
-<h3>4.8 具体到硬件</h3>
-<p><code>num_warps=4</code> → 每个 program 128 个线程，1024 个元素摊下来<strong>每线程 8 个 float</strong>，这是平均分工。若每条指令搬 4 个 float，每个输入平均需要两次宽加载，输出需要两次宽存储。具体指令和寄存器用量以编译结果为准。</p>
-
-<h2 id="s5"><small>05</small>与手写 CUDA float4 对照</h2>
-<p>同一思路的 CUDA 版本长这样（向量化、边界、grid-stride 都要手写）：</p>
-<pre><code>__global__ <span class="kw">void</span> <span class="fn">vector_add</span>(<span class="kw">const float</span>* __restrict__ A,
+    vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=4)</code></pre></details>
+</div></div><section id="s3"><h2><small>03</small>最后 960 个位置怎么办</h2>
+<p>25,000,000 = 24,414 × 1024 + 64。最后一块从 24,999,936 开始，到 24,999,999 就读完了。下标向量仍有 1024 项，<code>offs &lt; n_elements</code> 让前 64 项为 True，其余 960 项为 False。</p>
+<pre><code>mask = offs &lt; n_elements
+x = tl.load(a + offs, mask=mask)
+y = tl.load(b + offs, mask=mask)
+tl.store(c + offs, x + y, mask=mask)</code></pre>
+<div class="note"><strong>为什么没填 0 也能算对？</strong> 这里的加法只依赖同一位置的 x 和 y。无效位置的值虽然未定义，但写回时也被同一组 mask 屏蔽。换成矩阵乘法，多个位置要加进同一个和里，尾部就需要显式补零。</div>
+<button class="jumpLine" data-target="15">回到第 15 行，查看尾块写回范围 ↑</button>
+</section>
+<section id="s4"><h2><small>04</small>对齐提示会改变 offs 吗</h2>
+<p>对照第 9 行和第 11 行，<strong>下标、形状、类型都相同</strong>。它们描述的是编译器可以利用的两条信息。</p>
+<div class="scroll"><table><tr><th>提示</th><th>在这里为什么成立</th></tr>
+<tr><td><code>tl.multiple_of</code></td><td>这一组的起点是 pid × 1024，能被 1024 整除。</td></tr>
+<tr><td><code>tl.max_contiguous</code></td><td>块内下标步长为 1，从起点开始连续 1024 项。</td></tr></table></div>
+<p>把起点改成 <code>pid * 1000</code>，在 pid = 1 时起点就是 1000，原来的对齐提示不再成立。编译器可能信任这些信息，改下标时也要重新检查提示。</p>
+<p>这段代码每个 program 用 4 个 warp，共 128 个线程。完整块平均每线程处理 8 个 float。能否把每 4 个 float 合成一次宽访存，还要看基址对齐、掩码和编译器布局。可以在 Assembly 里找 <code>ld.global.v4.f32</code> 等宽加载指令，或者去掉提示后比较两次编译结果。</p>
+<button class="jumpLine" data-target="11">回到第 11 行，对照提示前后的下标 ↑</button>
+</section>
+<section id="s5"><h2><small>05</small>和手写 CUDA 对照</h2>
+<p>在 CUDA 中，一个线程可以用 <code>float4</code> 搬运四个连续的 float，剩余不足四个的部分单独处理。下面的写法假设三个向量的首地址都按 16 字节对齐，输入和输出缓冲区独立。</p>
+<div class="scroll"><table><tr><th>任务</th><th>CUDA</th><th>Triton</th></tr>
+<tr><td>定位</td><td>blockIdx、threadIdx 和步长</td><td>pid 和块内偏移</td></tr>
+<tr><td>向量化</td><td>显式使用 float4</td><td>编译器根据布局和对齐选择</td></tr>
+<tr><td>边界</td><td>单独处理 N % 4</td><td>加载、写回共用 mask</td></tr></table></div>
+<details><summary>查看 CUDA float4 参考实现</summary><pre><code>__global__ <span class="kw">void</span> <span class="fn">vector_add</span>(<span class="kw">const float</span>* __restrict__ A,
                            <span class="kw">const float</span>* __restrict__ B,
                            <span class="kw">float</span>* __restrict__ C, <span class="kw">int</span> N) {
     <span class="kw">const int</span> tid    = blockIdx.x * blockDim.x + threadIdx.x;
@@ -451,48 +329,198 @@ button:hover{border-color:#99caff}button:focus-visible,[tabindex]:focus-visible{
     <span class="kw">for</span> (<span class="kw">int</span> i = (n4 &lt;&lt; 2) + tid; i &lt; N; i += stride) {
         C[i] = A[i] + B[i];   <span class="comment">// 尾部 N % 4 个元素标量处理</span>
     }
-}</code></pre>
-
-<div class="scroll"><table>
-<tr><th>CUDA 里手动做的事</th><th>Triton 里谁来做</th></tr>
-<tr><td><code>float4</code> 128-bit 向量化访存</td><td>编译器自动向量化；<code>tl.max_contiguous</code> + <code>tl.multiple_of</code> 提供对齐/连续性证据</td></tr>
-<tr><td>边界判断、尾部标量循环</td><td><code>mask = offs &lt; n_elements</code> 一行搞定</td></tr>
-<tr><td><code>blockIdx * blockDim + threadIdx</code> 算单个线程的单个下标</td><td><code>pid * BLOCK_SIZE + tl.arange(...)</code> 一次算出一整段下标向量，线程级切分由编译器代劳</td></tr>
-<tr><td><code>&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;</code></td><td><code>grid = (cdiv(N, BLOCK_SIZE),)</code></td></tr>
-<tr><td><code>__restrict__</code> 提示无别名</td><td>这段代码使用独立的输入和输出缓冲区</td></tr>
-</table></div>
-
-<blockquote><p>一句话总结：CUDA 版是"一个线程算一个下标"，Triton 版是"一个 program 算一整段下标向量"，向量化、边界谓词、线程切分全部下沉给编译器。可通过反汇编对比两者的访存指令。</p></blockquote>
-
-<h2 id="s6"><small>06</small>可调空间与验证</h2>
-<ul>
-<li>可调参数就两个：<code>BLOCK_SIZE</code>（1024 → 2048/4096）和 <code>num_warps</code>（4 → 8）。每个 program 干的活多一点、program 数少一点，通常还能再快一点点</li>
-<li>想确认生成了向量化访存：点编辑器上方的 <strong>Assembly</strong>，看 PTX 里有没有 <code>ld.global.v4.f32</code> / <code>st.global.v4.f32</code></li>
-</ul>
-
-<h2 id="s7"><small>07</small>排行榜参考（T4 · Triton，2026-12-28）</h2>
+}</code></pre></details>
+</section>
+<section id="s6"><h2><small>06</small>用有效带宽比较成绩</h2>
+<p>每个输出只做一次加法，却要读 A、读 B、写 C。按每个 float 占 4 字节计算，2500 万个元素至少要搬运 <strong>300 MB</strong> 的逻辑数据。用 T4 标称的 320 GB/s 估算，理想用时约 0.94 ms。</p>
+<p>下面是 2026 年 12 月 28 日记录的 T4 · Triton 排行榜前三名。有效带宽按 300 MB 除以运行时间折算。</p>
 <div class="scroll"><table>
 <tr><th>名次</th><th>用户</th><th>Runtime</th><th>折算带宽</th></tr>
 <tr><td>1</td><td>ElectricOracle266</td><td>1.1820 ms</td><td>≈ 254 GB/s</td></tr>
 <tr><td>2</td><td>will</td><td>1.1860 ms</td><td>≈ 253 GB/s</td></tr>
 <tr><td>3</td><td>MagneticInventor149</td><td>1.1888 ms</td><td>≈ 252 GB/s</td></tr>
 </table></div>
-<p>理论下限 ~0.94 ms（300 MB ÷ 320 GB/s），榜首 1.182 ms 约达到标称带宽的 <strong>79%</strong>——考虑到 kernel launch 开销和 DRAM 实际效率，这基本就是"贴着带宽跑"的水平。前三名差距不到 0.7%，仅凭耗时无法判断具体实现。</p>
+<p>榜首 1.1820 ms 对应约 254 GB/s，约为标称带宽的 79%。调参时，可以先固定 4 个 warp，对比 1024、2048 和 4096 三种块大小，再固定块大小比较 4 和 8 个 warp。每组多跑几次、取中位数，才能区分稳定收益和测量波动。</p>
+</section>
 
-<h2 id="s8"><small>08</small>小结</h2>
-<ol>
-<li>带宽受限题的优化只有一件事：<strong>把访存做宽、把带宽吃满</strong></li>
-<li>Triton 用"块向量 + mask"取代了 CUDA 的"线程下标 + 边界循环"，具体性能取决于生成的指令和启动配置</li>
-<li><code>tl.multiple_of</code> / <code>tl.max_contiguous</code> 不改数值，只给编译器递证据，是向量化访存的关键提示</li>
-<li>判断写法是否到位，看 PTX 里的 <code>ld.global.v4.f32</code>，别猜</li>
-</ol>
+<div class="refs"><span>延伸阅读</span><a href="https://leetgpu.com/challenges/vector-addition?view=leaderboard">T4 排行榜 ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html">tl.load ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.store.html">tl.store ↗</a></div>
+<footer class="readnext"><a class="more" href="matrix-multiplication-triton.html"><small>LEETGPU　/　02</small><b>下一篇 · 矩阵乘法 →</b></a><a href="#top">回到顶部 ↑</a></footer>
+</main></div>
+<script>
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id),set=(id,v)=>$(id).textContent=v;
+const vector=document.body.classList.contains('vector');
+const source=$('src').textContent,lines=source.split('\n'),buttons=[];
+let line=vector?12:22,mode='explain',printing;
+const pressed=(el,value)=>el.setAttribute('aria-pressed',String(value));
+function theme(light){
+ document.documentElement.dataset.theme=light?'light':'dark';
+ set('theme',light?'☾':'☼');
+ const label=light?'切换到深色':'切换到浅色';
+ $('theme').setAttribute('aria-label',label);$('theme').title=label
+}
+let light=false;
+try{light=localStorage.getItem('leetgpu-theme')==='light'}catch{}
+theme(light);
+$('theme').onclick=()=>{
+ light=!light;theme(light);
+ try{localStorage.setItem('leetgpu-theme',light?'light':'dark')}catch{}
+};
+function expand(wide){
+ document.body.classList.toggle('expanded',wide);
+ pressed($('wide'),wide);set('wide',wide?'侧栏目录':'全宽阅读')
+}
+let wide=true;
+try{wide=localStorage.getItem('leetgpu-width')!=='sidebar'}catch{}
+expand(wide);
+$('wide').onclick=()=>{
+ wide=!wide;expand(wide);
+ try{localStorage.setItem('leetgpu-width',wide?'full':'sidebar')}catch{}
+};
+const example=[...document.querySelectorAll('.example .arr')];
+function solveExample(i){
+ const r=Math.floor(i/2),c=i%2;
+ example.forEach((arr,j)=>[...arr.children].forEach((el,k)=>{
+  if(j===2)pressed(el,k===i);
+  else el.classList.toggle('lit',vector?k===i:(j===0?Math.floor(k/2)===r:k%2===c))
+ }));
+ const val=(j,k)=>'<span class="c'+('ABC'[j])+'">'+example[j].children[k].textContent+'</span>';
+ $('calc').innerHTML=vector?'C['+i+'] = '+val(0,i)+' + '+val(1,i)+' = '+val(2,i):
+ 'C['+r+','+c+'] = '+val(0,r*2)+' × '+val(1,c)+' + '+val(0,r*2+1)+' × '+val(1,c+2)+' = '+val(2,i)
+}
+[...example[2].children].forEach((b,i)=>b.onclick=()=>solveExample(i));
+solveExample(vector?2:1);
+const toc=[...document.querySelectorAll('.nav a[data-chapter]')];
+let active,frame=0;
+function reading(){
+ frame=0;
+ const doc=document.documentElement,limit=doc.scrollHeight-innerHeight,progress=limit>0?Math.min(1,Math.max(0,scrollY/limit)):0;
+ $('progress').style.width=(progress*100)+'%';
+ let current=toc[0];
+ for(const a of toc)if($(a.hash.slice(1)).getBoundingClientRect().top<innerHeight*.24)current=a;
+ if(progress>.995)current=toc[toc.length-1];
+ if(active===current)return;
+ if(active)active.removeAttribute('aria-current');
+ active=current;current.setAttribute('aria-current','location');
+ const nav=current.parentNode;
+ if(nav.scrollWidth>nav.clientWidth)nav.scrollLeft=current.offsetLeft-nav.clientWidth/2+current.offsetWidth/2
+}
+function queue(){if(!frame)frame=requestAnimationFrame(reading)}
+addEventListener('scroll',queue,{passive:true});addEventListener('resize',queue);
+function syntax(s){
+ const frag=document.createDocumentFragment();
+ for(const part of s.split(/(#.*|@triton\.jit|"[^"]*"|\b(?:import|def|as|for|in|range|None|tl\.\w+|triton\.\w+|\d+)\b)/g)){
+  if(!part)continue;
+  const el=document.createElement('span');el.textContent=part;
+  if(/^[0-9"]/.test(part))el.className='num';
+  else if(part.startsWith('#'))el.className='comment';
+  else if(/^(?:@?triton|tl)\./.test(part))el.className='fn';
+  else if(/^(import|def|for|in|as|range|None)$/.test(part))el.className='kw';
+  frag.append(el)
+ }
+ return frag
+}
+function neighbor(dir){
+ let n=line+dir;while(n>0&&n<=lines.length&&!buttons[n])n+=dir;
+ return buttons[n]?n:line
+}
+function choose(n,focus=false){
+ line=n;
+ buttons.forEach((btn,i)=>{pressed(btn,i===line);btn.tabIndex=i===line?0:-1});
+ const b=buttons[line],box=$('lines');
+ if(focus)b.focus({preventScroll:true});
+ const y=b.getBoundingClientRect().top-box.getBoundingClientRect().top;
+ if(y<2||y+b.offsetHeight>box.clientHeight-2)box.scrollTop+=y-box.clientHeight*.4;
+ $('prev').disabled=neighbor(-1)===line;$('next').disabled=neighbor(1)===line;
+ set('counter','L'+line+' / '+lines.length+'　·　↑ ↓ 切换代码行');
+ render();
+}
+lines.forEach((s,i)=>{
+ if(!s){const gap=document.createElement('div');gap.className='space';$('lines').append(gap);return}
+ const b=document.createElement('button');buttons[i+1]=b;b.className='line';b.dataset.line=i+1;
+ const number=document.createElement('i'),stmt=document.createElement('span');
+ number.textContent=i+1;stmt.className='statement';stmt.append(syntax(s));b.append(number,stmt);
+ b.onclick=()=>choose(i+1);
+ b.onkeydown=e=>{
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  e.preventDefault();choose(e.key==='Home'?1:e.key==='End'?lines.length:neighbor(e.key==='ArrowDown'?1:-1),true)
+ };
+ $('lines').append(b)
+});
+$('src').replaceChildren(syntax(source));
+$('prev').onclick=()=>choose(neighbor(-1));$('next').onclick=()=>choose(neighbor(1));
+function describe(info){
+ $('panel').replaceChildren();
+ function add(tag,content,cls){const el=document.createElement(tag);el.textContent=content;if(cls)el.className=cls;$('panel').append(el)}
+ add('h3','L'+line+' · '+info[0]);add('samp',lines[line-1].trim(),'excerpt');
+ add('b','当前取值');add('pre',info[3]);add('b','维度与类型');add('samp',info[2]);
+ add('b','存储位置 / 执行阶段');add('samp',info[1]);add('p',info[4]);
+}
+function view(newMode){
+ mode=newMode;const interactive=mode==='explain';
+ $('interactive').hidden=!interactive;$('plain').open=!interactive;
+ pressed($('explain'),interactive);pressed($('full'),!interactive);
+ if(interactive)choose(line)
+}
+$('explain').onclick=()=>view('explain');$('full').onclick=()=>view('source');
+addEventListener('beforeprint',()=>{printing=mode;view('source')});
+addEventListener('afterprint',()=>view(printing||'explain'));
+let timer;
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(source+'\n');set('copy','已复制')}
+ catch{
+  view('source');const r=document.createRange();r.selectNodeContents($('src'));const sel=getSelection();sel.removeAllRanges();sel.addRange(r);set('copy','已选中，请复制')
+ }
+ clearTimeout(timer);timer=setTimeout(()=>set('copy','复制代码'),2400)
+};
+const pids=[...document.querySelectorAll('.pid')];
+let pid=24414;
+const fmt=n=>n.toLocaleString('en-US');
+function selectPid(id){
+ pid=id;pids.forEach(btn=>pressed(btn,+btn.dataset.pid===pid));render()
+}
+pids.forEach(btn=>btn.onclick=()=>selectPid(+btn.dataset.pid));
+function render(){
+ const start=pid*1024,valid=Math.min(1024,25000000-start),end=start+valid-1,blank=1024-valid;
+ const cpu='CPU · Python',ct='编译期',reg='GPU · 通常位于寄存器',load='GPU 显存 / 缓存 → 寄存器';
+ const offsets='['+fmt(start)+', '+fmt(start+1)+', …, '+fmt(start+1023)+']';
+ const values=name=>name+'['+fmt(start)+'] … '+name+'['+fmt(end)+']'+(blank?'\n其余 '+blank+' 个位置未定义':'');
+ const info={
+ 1:['torch',cpu,'Python 模块','torch.Tensor','为 solve 的参数提供张量类型标注。'],
+ 2:['triton',cpu,'Python 模块','triton.jit · triton.cdiv','负责即时编译和启动配置。'],
+ 3:['tl',ct,'语言模块','triton.language','这里定义了 kernel 中使用的张量、加载和存储操作。'],
+ 6:['@triton.jit',cpu+' → 编译期','JIT 函数','vector_add_kernel','首次使用某个配置时编译，后续相同配置可复用缓存。'],
+ 7:['kernel 参数','CPU 传参 → GPU · 数据在显存','3 × ptr<float32>、int32、constexpr','a、b、c 指向三个向量\nn_elements = 25,000,000\nBLOCK_SIZE = 1024','每个向量占 100 MB。启动时传入地址和长度，块大小作为编译期常量使用。'],
+ 8:['pid','GPU · program 编号','int32 标量',fmt(pid)+'，范围 0…24,414','同一 program 内的线程共用这个编号。相邻 program 的起点相差 1024 个元素。'],
+ 9:['offs',reg,'[1024] · int32',offsets,'pid × 1024 给出起点，tl.arange 提供从 0 到 1023 的块内偏移。有效下标到 '+fmt(end)+' 为止。'],
+ 10:['注释',ct,'无运行时数据','说明下一行的编译器提示','改动注释不会改变计算结果。'],
+ 11:['连续性与对齐',ct+' · offs 仍在 GPU 上计算','[1024] · int32，形状不变',offsets,'起点 '+fmt(start)+' 是 1024 的整数倍。这些提示保留原值，可帮助编译器判断访存方式。'],
+ 12:['mask','GPU · 通常使用谓词寄存器','[1024] · bool','[True × '+valid+(blank?', False × '+blank:'')+']\n最后有效下标 '+fmt(end),blank?'从 25,000,000 开始，比较结果都为 False。两次 load 和一次 store 共用这组掩码。':'这 1024 个下标都小于 N，因此整个块可以正常读写。'],
+ 13:['x',load,'[1024] × ptr → [1024] float32',values('A'),'a + offs 形成地址。只有 mask 为 True 的 '+valid+' 个位置读取 A，实际值由输入决定。'],
+ 14:['y',load,'[1024] × ptr → [1024] float32',values('B'),'读取 B 的同一段下标，接下来 x 与 y 对应位置相加。'],
+ 15:['x + y → C','寄存器 → 缓存 / GPU 显存','[1024] · float32','C['+fmt(start)+' … '+fmt(end)+']\n写入 '+valid+' 个结果，跳过 '+blank+' 个位置','只有有效结果写回。即便无效位置的 x 或 y 未定义，也不会影响其他位置的逐元素加法。'],
+ 18:['设备位置',cpu+' · 数据位于 GPU','注释','a、b、c 均为 GPU 张量','内核启动前，平台已把张量放在 GPU 上。'],
+ 19:['solve',cpu+' → GPU 显存','3 × torch.Tensor · float32','shape = (25000000,)\nN = 25,000,000','Python 对象保存形状、类型和数据指针。结果直接写入 c。'],
+ 20:['BLOCK_SIZE',cpu+' → '+ct,'Python int → constexpr','1024','一个 program 负责 1024 个逻辑位置。线程如何分摊这些位置取决于布局。'],
+ 21:['grid',cpu,'tuple[int]','(24415,)','长度向上取整，24,414 个完整块之外还要启动一个尾块。'],
+ 22:['kernel launch','CPU → GPU','24,415 个 program','4 warps × 32 = 128 线程 / program','每个完整块平均每线程处理 8 个元素。实际访存指令要看编译结果。']
+ }[line];
+ $('bars').innerHTML=Array.from({length:16},(_,j)=>'<i class="'+(64*j>=valid?'off':'')+'"></i>').join('');
+ set('interval','下标 '+fmt(start)+' – '+fmt(start+1023));
+ set('counts',valid+' 有效 · '+blank+' 屏蔽');
+ describe(info)
+}
+selectPid(pid);
 
-<div class="footer">
-题目：<a href="https://leetgpu.com/challenges/vector-addition" target="_blank">leetgpu.com/challenges/vector-addition</a> ·
-排行榜：<a href="https://leetgpu.com/challenges/vector-addition?view=leaderboard" target="_blank">Leaderboard（需登录）</a><br>
-本文为 LeetGPU 刷题记录系列，运行环境 Triton 3.6.0 / NVIDIA Tesla T4。
-</div>
-
-</main>
+document.querySelectorAll('.jumpLine').forEach(b=>b.onclick=()=>{
+ if(vector)selectPid(24414);else setup(true);
+ view('explain');choose(+b.dataset.target,true);
+ $('lab').scrollIntoView({block:'start'})
+});
+document.body.classList.add('enhanced');
+view('explain');reading();
+})();
+</script>
 </body>
 </html>
