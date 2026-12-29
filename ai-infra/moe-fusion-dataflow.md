@@ -1,17 +1,19 @@
 # vLLM-Ascend MoE 通算融合数据流分析
 
+[图文版](https://baolongsun.github.io/ai-infra/moe-fusion-dataflow.html) · [AI Infra](https://baolongsun.github.io/categories/ai-infra/) · [MoE 专题](https://baolongsun.github.io/tags/MoE/)
+
 > 基于 `vllm_ascend/ops/fused_moe/` 业务代码 | MoECommType 枚举 + 选择逻辑 + 数据流对比
 
 ---
 
-## 维度分析：这些概念是同一维度吗？
+## 通信方式与融合范围
 
-**不是同一维度。** 它们构成了一个从「通信原语选择」到「通算融合深度」的渐进演进体系，可以拆解为两个正交维度叠加：
+看这五种方案时，我先问两个问题。一个 token 要发给哪些 rank？从路由、通信到专家计算，哪些步骤合在同一个算子里？下表按这两个问题对照代码。
 
 | 概念 | 维度归属 | 代码枚举/标志 | 本质含义 | 核心代码位置 |
 |------|---------|-------------|---------|------------|
 | **AllGather** | 通信原语层 | `MoECommType.ALLGATHER` | 所有 rank 先 AllGather 聚合全部 token，各 rank 只计算本地 expert 对应的 token 切片，最后 ReduceScatter 回去。通信与计算完全分离。 | `PrepareAndFinalizeWithAllGather` / `TokenDispatcherWithAllGather` |
-| **All2All (All2AllV)** | 通信原语层 | `MoECommType.ALLTOALL` | 实际使用 **AllToAllV**（变长切分）：token 挌 expert 归属 permute 后，经 `dist.all_to_all_single` 带 splits 参数（底层 HCCL alltoallv）精准点对点交换，每个 rank 只收自己 expert 的 token。通信与计算分离，前后各一次 AllToAllV。 | `PrepareAndFinalizeWithAll2All` / `TokenDispatcherWithAll2AllV` / `moe_utils.async_all_to_all` |
+| **All2All (All2AllV)** | 通信原语层 | `MoECommType.ALLTOALL` | 实际使用 **AllToAllV**（变长切分）：token 按 expert 归属 permute 后，经 `dist.all_to_all_single` 带 splits 参数（底层 HCCL alltoallv）精准点对点交换，每个 rank 只收自己 expert 的 token。通信与计算分离，前后各一次 AllToAllV。 | `PrepareAndFinalizeWithAll2All` / `TokenDispatcherWithAll2AllV` / `moe_utils.async_all_to_all` |
 | **MC2** | 通信原语 + 部分融合 | `MoECommType.MC2` | 使用 CANN 的 `npu_moe_distribute_dispatch_v2` 和 `npu_moe_distribute_combine_v2` 算子，将 routing + 通信 + mask 处理融合在一个 kernel 内。dispatch 和 combine 各一次调用，但 MLP 计算仍然独立执行。 | `TokenDispatcherWithMC2` / `PrepareAndFinalizeWithMC2` |
 | **FusedMC2** (fused2mc2) | 通算融合层 | `MoECommType.FUSED_MC2` | 在 MC2 通信基础上，进一步把 dispatch + GMM1 + activation + GMM2 + combine 融合为**单个 kernel 调用** (`dispatch_ffn_combine`)。通信和计算不再可分离，全在一个 C++ op 内完成。 | `FusedMC2CommImpl.fused_experts()` -> `torch.ops._C_ascend.dispatch_ffn_combine` |
 | **MegaMoe** | 极致通算融合层 | `use_cann_megamoe()=True` (仍在 FUSED_MC2 内) | CANN 顶层 MegaMoe 算子：在 dispatch_ffn_combine 基础上再融合 shared expert 计算、量化反量化、topk 权重处理等，一个算子完成路由专家 + 共享专家全部前向。 | `FusedMC2CommImpl._apply_cann_mega_moe()` -> `self.mega_moe()` |
@@ -22,7 +24,7 @@
 
 ## 融合层级演进
 
-从通信与计算完全分离，到极致单算子融合，逐级减少 kernel launch 开销和中间显存读写：
+沿着下面的数据流，从通信和计算分开执行到多个步骤由同一算子完成，可以比较每种方案的启动次数和中间结果读写。
 
 ```mermaid
 graph LR

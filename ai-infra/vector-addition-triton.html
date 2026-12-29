@@ -222,11 +222,21 @@ details pre{border-width:1px 0 0;margin:0;border-radius:0 0 8px 8px}
 @media(max-width:760px){.hero .example{padding-inline:8px}.nav a{padding-block:11px}}
 @media(max-width:349px){.trail svg{width:21px}.mast{font-size:12px}.trail,.tools{gap:5px}.formula{gap:3px}.arr button,.arr span{font-size:14px}}
 </style>
+<link rel="stylesheet" href="/css/notebook.css">
+<script defer src="/js/catalog.js"></script>
+<script defer src="/js/notebook.js"></script>
+<link rel="canonical" href="https://baolongsun.github.io/ai-infra/vector-addition-triton.html">
 </head>
 <body id="top" class="vector expanded">
+<!--SITE-START--><header class="site-head">
+<a href="/" class="identity"><svg viewBox="0 0 30 27" aria-hidden="true" fill="currentColor"><path d="M0 6 14 0l14 6-14 6z"/><path d="m0 13 4-2 10 4 10-4 4 2-14 6z" opacity=".7"/><path d="m0 20 4-2 10 4 10-4 4 2-14 6z" opacity=".42"/></svg>Baolong</a>
+<nav aria-label="站点导航"><a href="/">首页</a><a href="/categories/">分类</a><a href="/archives/">归档</a><a href="/tags/">标签</a><a href="/about/">关于</a></nav><div class="site-actions"><button id="findOpen" aria-haspopup="dialog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>搜索<kbd>/</kbd></button></div>
+</header>
+<dialog id="finder" aria-label="站内搜索"><form method="dialog"><label for="query">搜索文章</label><button value="close" aria-label="关闭搜索">×</button></form>
+<input type="search" id="query" placeholder="搜索标题、分类、标签或正文" autocomplete="off">
+<nav id="suggested" aria-label="匹配的分类与标签"></nav><div id="hits" aria-live="polite"></div><div id="matches"></div></dialog><!--SITE-END-->
 <header class="wrap mast">
-<div class="trail"><svg viewBox="0 0 30 26" aria-hidden="true" fill="currentColor"><path d="M0 6 14 0l14 6-14 6z"/><path d="m0 13 4-2 10 4 10-4 4 2-14 6z" opacity=".72"/><path d="m0 20 4-2 10 4 10-4 4 2-14 6z" opacity=".44"/></svg>
-<a href="https://baolongsun.github.io/ai-infra/">Baolong · AI Infra</a><em>/</em><span>LeetGPU</span></div>
+<div class="trail"><a href="/categories/ai-infra/">AI Infra</a> / <a href="/tags/Triton/">Triton</a></div>
 <div class="tools"><a class="other" href="matrix-multiplication-triton.html">下一篇 · 矩阵乘法 →</a><button id="wide">侧栏目录</button><button id="theme" aria-label="切换主题">☼</button></div>
 </header>
 <div class="wrap hero">
@@ -346,6 +356,7 @@ tl.store(c + offs, x + y, mask=mask)</code></pre>
 <div class="refs"><span>延伸阅读</span><a href="https://leetgpu.com/challenges/vector-addition?view=leaderboard">T4 排行榜 ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html">tl.load ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.store.html">tl.store ↗</a></div>
 <footer class="readnext"><a class="more" href="matrix-multiplication-triton.html"><small>LEETGPU　/　02</small><b>下一篇 · 矩阵乘法 →</b></a><a href="#top">回到顶部 ↑</a></footer>
 </main></div>
+<!--REL-START--><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer><!--REL-END-->
 <script>
 (()=>{
 'use strict';

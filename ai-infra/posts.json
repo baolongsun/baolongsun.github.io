@@ -3,42 +3,107 @@
     "title": "vLLM-Ascend MoE 通算融合数据流分析",
     "url": "/ai-infra/moe-fusion-dataflow.html",
     "date": "2026-12-15",
-    "excerpt": "基于 vllm_ascend/ops/fused_moe/ 业务代码，分析 AllGather / All2AllV / MC2 / FusedMC2 / MegaMoe 五种方案的维度关系、融合演进、数据流对比与自动选择逻辑。",
+    "excerpt": "从 token 的通信路径出发，对照 AllGather、All2AllV、MC2、FusedMC2 和 MegaMoe 的数据流与选择条件。",
     "category": "AI Infra",
     "tags": [
-      "AI Infra"
-    ]
+      "AI Infra",
+      "MoE",
+      "vLLM-Ascend"
+    ],
+    "series": "MoE"
   },
   {
     "title": "从 MoE 到 EPLB，再到 DeepInfer：一条主线看懂大模型推理优化",
     "url": "/ai-infra/moe-ep-eplb-deepinfer.html",
     "date": "2026-12-18",
-    "excerpt": "从 MoE 稀疏计算到 EP 专家并行，到 EPLB 负载均衡，再到 DeepInfer 系统级取舍——一条主线串起大模型推理优化的各个关键环节。",
-    "category": "AI Infra",
-    "tags": [
-      "AI Infra"
-    ]
-  },
-  {
-    "title": "LeetGPU Vector Addition：两向量之和的 Triton 写法详解",
-    "url": "/ai-infra/vector-addition-triton.html",
-    "date": "2026-12-28",
-    "excerpt": "LeetGPU 第一题（两向量逐元素相加）的 Triton 解法记录：交互式逐行数据视图（点代码行看取值/维度/存储位置），纯带宽受限分析、与手写 CUDA float4 对照、调优空间与 T4 排行榜参考。",
+    "excerpt": "专家分卡后，热门专家会拖慢整个批次。结合路由、权重搬运和负载分布图，分析 EPLB 的调度取舍。",
     "category": "AI Infra",
     "tags": [
       "AI Infra",
-      "Triton"
-    ]
+      "MoE",
+      "EPLB",
+      "DeepInfer"
+    ],
+    "series": "MoE"
   },
   {
-    "title": "LeetGPU Matrix Multiplication：用 Triton 分块计算矩阵乘法",
+    "title": "LeetGPU Vector Addition：用 Triton 实现向量加法",
+    "url": "/ai-infra/vector-addition-triton.html",
+    "date": "2026-12-28",
+    "excerpt": "切换首块与尾块，跟踪 1024 个下标的取值、掩码和读写。对照 CUDA float4，计算 T4 上的有效带宽。",
+    "category": "AI Infra",
+    "tags": [
+      "AI Infra",
+      "Triton",
+      "LeetGPU"
+    ],
+    "series": "Triton"
+  },
+  {
+    "title": "LeetGPU Matrix Multiplication：用 Triton 实现分块矩阵乘法",
     "url": "/ai-infra/matrix-multiplication-triton.html",
     "date": "2026-12-29",
     "excerpt": "从 C[0,1] 的一次点积到 64 × 64 输出块，逐行查看 Triton 的二维指针、掩码和 FP32 累加器。切换评测尺寸和尾块示例，看懂 N 维补零与写回。",
     "category": "AI Infra",
     "tags": [
       "AI Infra",
-      "Triton"
+      "Triton",
+      "LeetGPU"
+    ],
+    "series": "Triton"
+  },
+  {
+    "title": "三大抽样分布",
+    "url": "/2023/08/09/三大抽样分布/",
+    "date": "2023-08-09",
+    "excerpt": "从标准正态变量出发，推导 χ²、F 和 t 分布的构造，辨认自由度与左右尾分位数。",
+    "category": "概率论与数理统计",
+    "tags": [
+      "概率论与数理统计",
+      "抽样分布"
+    ]
+  },
+  {
+    "title": "总体与样本",
+    "url": "/2023/08/08/总体与样本/",
+    "date": "2023-08-08",
+    "excerpt": "用四条请求的延迟理解随机样本和观测值，再推导样本均值的方差，以及样本方差为什么除以 n − 1。",
+    "category": "概率论与数理统计",
+    "tags": [
+      "概率论与数理统计",
+      "抽样分布"
+    ]
+  },
+  {
+    "title": "视网膜中的视觉处理",
+    "url": "/2023/08/06/视网膜中的视觉处理/",
+    "date": "2023-08-06",
+    "excerpt": "沿着视网膜、外侧膝状体和视觉皮层追踪视觉信息，结合四幅图理解视杆细胞、视锥细胞与中央凹。",
+    "category": "视觉统计学习",
+    "tags": [
+      "视觉统计学习",
+      "类脑视觉"
+    ]
+  },
+  {
+    "title": "Python 数组操作与 NumPy 切片",
+    "url": "/2023/08/04/数组操作/",
+    "date": "2023-08-04",
+    "excerpt": "用可运行的代码比较 enumerate、zip 和 product，观察切片、矩阵乘法、换轴与展平如何影响形状。",
+    "category": "Python",
+    "tags": [
+      "Python",
+      "NumPy"
+    ]
+  },
+  {
+    "title": "Hello World",
+    "url": "/2023/08/02/hello-world/",
+    "date": "2023-08-02",
+    "excerpt": "博客的第一篇文章。保留 Hexo 初始化时的快速入门与常用命令。",
+    "category": "站点记录",
+    "tags": [
+      "Hexo"
     ]
   }
 ]
