@@ -107,7 +107,57 @@ details pre{border-width:1px 0 0;margin:0;border-radius:0 0 8px 8px}
 .row label{display:flex;align-items:center;gap:7px}
 .row .pid,.row select,.stat{font:13px/1.5 var(--mono)}
 .row .last{margin-left:auto}
-#slider{width:clamp(84px,13vw,180px);cursor:pointer;margin:0 3px}
+#slider{min-width:50px;flex:1;cursor:pointer;margin:0 4px;height:32px}
+#mapControls{display:flex;flex-wrap:wrap;justify-content:space-between;gap:9px 16px}
+#mapControls .switch{display:flex;gap:3px}
+.switch button{border-radius:5px}
+#roundControls{display:flex;flex:1 1 420px;min-width:0;align-items:center;gap:5px}
+#roundControls button{padding-inline:10px}
+#roundControls label{margin-left:5px}
+#roundControls .nudge{font:18px/1 var(--mono);min-width:34px;min-height:35px}
+#roundControls select{min-width:65px}
+#roundControls button:disabled{opacity:.42}
+#mapControls .tile-mode{margin-left:auto}
+#mapControls label,#roundControls label{white-space:nowrap}
+#map small span{color:inherit;white-space:nowrap}
+#map small span+span:before{content:" · "}
+#mapInfo{margin:0 16px 12px;padding:10px 14px;border-top:1px solid var(--rule);display:flex;align-items:center;justify-content:center;gap:7px 24px;flex-wrap:wrap}
+#accValue{font:13px/1.6 var(--mono);color:var(--accent);font-variant-numeric:tabular-nums}
+#mapInfo #summary{padding:0}
+#mapInfo #mapNote{width:100%;padding:0}
+#mapInfo .acc-track{height:4px;display:block;width:100%;background:var(--cell);border-radius:2px;overflow:hidden}
+#accDone{display:block;height:100%;width:0;background:var(--accent)}
+@media(max-width:1150px){
+  #roundControls{flex-basis:100%}
+}
+@media(max-width:760px){
+  #mapControls{gap:8px}
+  #mapControls .tile-mode{margin:0}
+  #mapControls .switch button{padding:7px 8px}
+  #mapControls label select{min-width:0}
+  #mapControls .switch{flex:1 0 auto}
+  #mapControls .switch button{flex:1}
+  #roundControls{gap:3px}
+  #roundControls button{padding-inline:5px}
+  #roundControls .nudge{min-width:30px}
+  #roundControls label{gap:3px;margin-left:0}
+  #roundControls select{min-width:0;width:54px;padding-inline:3px}
+  #map small span{display:block}
+  #map small span+span:before{content:""}
+  #mapInfo{padding:9px 0 0;margin:0 10px 10px;gap:5px;text-align:center}
+  #accValue{font-size:12px}
+}
+@media(max-width:520px){
+  #mapControls .switch{flex:1 1 40%}
+  #mapControls .location{order:3;flex-basis:100%;justify-content:space-between}
+  #mapControls .location select{flex:1}
+  #roundControls{order:4}
+}
+@media(max-width:365px){
+  #mapControls .switch button{font-size:11px;padding-inline:3px}
+  #roundControls .nudge{min-width:27px}
+  #slider{margin:0;min-width:30px}
+}
 #map{display:flex;align-items:center;justify-content:center;gap:18px;padding:14px 20px;font:13px var(--mono);color:var(--sub);text-align:center}
 #map figure{flex:0 1 26%;min-width:0}
 #map strong{font:600 clamp(12px,1.08vw,17px)/1.5 var(--mono);color:inherit}
@@ -203,7 +253,7 @@ details pre{border-width:1px 0 0;margin:0;border-radius:0 0 8px 8px}
   button,select,.row .pid,.row select{padding:7px 9px;font-size:12px}
   .row .group{gap:5px}.stat{font-size:12px}
   #map{padding:12px 7px;gap:5px;font-size:11px}#map figcaption span,#map strong{font-size:clamp(9px,2.55vw,12px)}
-  #map figure{flex:1 1 0}#map small{display:none}#map b{font-size:14px}
+  #map figure{flex:1 1 0}#map small{font-size:clamp(10px,2.85vw,12px);line-height:1.5}#map b{font-size:14px}
   #mapNote{font-size:11px}
   #summary{font-size:12px}#mask{padding:12px}.maskbars{gap:2px}
   .legend{font-size:11px;gap:4px 12px}.note{padding:10px 13px}
@@ -275,18 +325,31 @@ C[m,k] = Σ A[m,n] × B[n,k]    (0 ≤ n &lt; N)</code></pre>
 <p>每一轮 <code>[64,32] × [32,64]</code> 都得到 <code>[64,64]</code>。累加器在循环外清零，循环内更新 192 次，退出循环才写回。不同 program 写入的区域互不重叠，无需原子加。</p>
 </section>
 <section id="s3"><h2><small>03</small>逐行看分块和累加</h2>
-<p>拖动滑块，观察 <span class="cA">A 的蓝色块</span>向右移动、<span class="cB">B 的橙色块</span>向下移动。<span class="cC">C 的绿色块</span>始终停在同一位置，累加每一轮的结果。切到「尾块示例」会自动定位到右下角和末轮。点第 18、19 行看有效位置数，再点第 22 行看部分和。</p>
+<p>拖动滑块，观察 <span class="cA">A 的蓝色块</span>向右移动、<span class="cB">B 的橙色块</span>向下移动。<span class="cC">C 的绿色块</span>始终停在同一位置，累加每一轮的结果。切到「尾块示例」后，选「块内比例」看哪些位置被屏蔽，再点第 18、19、22 行核对掩码和部分和。</p>
 </section>
 <div id="lab" class="lab"><div class="console">
 <div class="bar"><span class="file">solution.py</span>
 <div class="group"><button id="explain">逐行讲解</button><button id="full">完整源码</button></div>
 <button id="copy" aria-live="polite">复制代码</button></div>
 <div id="interactive" hidden>
-<div class="row"><div class="group"><button id="large">评测尺寸</button><button id="small">尾块示例</button></div>
-<label>输出块<select id="pos"></select></label>
-<div class="group last"><button id="first">首轮</button><input type="range" id="slider" min="0" step="1" aria-label="拖动切换累加轮次"><button id="last">末轮</button>
-<label>t<select id="round" aria-label="累加轮次"></select></label></div></div>
-<div id="map"></div><div id="summary"></div><div id="mapNote"></div>
+<div id="mapControls" class="row">
+  <div class="switch" role="group" aria-label="矩阵尺寸"><button id="large">评测尺寸</button><button id="small">尾块示例</button></div>
+  <label class="location">输出块<select id="pos"></select></label>
+  <div class="switch tile-mode" role="group" aria-label="分块视图">
+    <button id="overview" aria-pressed="true">整体位置</button><button id="detail" aria-pressed="false">块内比例</button>
+  </div>
+  <div id="roundControls">
+    <button id="first">首轮</button><button id="backRound" class="nudge" aria-label="上一轮" title="上一轮">‹</button>
+    <input type="range" id="slider" min="0" step="1" aria-label="拖动切换累加轮次">
+    <button id="nextRound" class="nudge" aria-label="下一轮" title="下一轮">›</button><button id="last">末轮</button>
+    <label>t<select id="round" aria-label="累加轮次"></select></label>
+  </div>
+</div>
+<div id="map"></div>
+<div id="mapInfo">
+  <span class="acc-track" aria-hidden="true"><span id="accDone"></span></span>
+  <div id="summary"></div><output id="accValue"></output><div id="mapNote"></div>
+</div>
 <div class="duo"><div id="lines" aria-label="点选代码行"></div><aside id="panel" aria-live="polite"></aside></div>
 <div class="steps"><button id="prev">← 上一行</button><span id="counter"></span><button id="next">下一行 →</button></div></div>
 <details open id="plain"><summary>完整源码</summary><pre><code id="src">import torch
@@ -489,7 +552,7 @@ $('copy').onclick=async()=>{
  }
  clearTimeout(timer);timer=setTimeout(()=>set('copy','复制代码'),2400)
 };
-let M,N,K,rows,cols,steps;
+let M,N,K,rows,cols,steps,detail=false;
 function setup(small){
   [M,N,K]=small?[67,35,70]:[8192,6144,4096];
   rows=Math.ceil(M/64);cols=Math.ceil(K/64);steps=Math.ceil(N/32);
@@ -497,6 +560,7 @@ function setup(small){
   $('slider').max=steps-1;
   $('pos').replaceChildren();$('round').replaceChildren();
   [[0,0,'左上'],[0,cols-1,'右上'],[rows-1,0,'左下'],[rows-1,cols-1,'右下']].forEach(([r,c,label])=>$('pos').add(new Option(label+' ('+r+', '+c+')',r+','+c)));
+  if(!small)$('pos').add(new Option('正文示例 (1, 0)','1,0'));
   for(let t=0;t<steps;t++)$('round').add(new Option(t,t));
   if(small){$('pos').selectedIndex=3;$('round').value=steps-1}
   render()
@@ -510,7 +574,7 @@ function tile(letter,h,w,r,c,validRows,validCols){
   const rowRange=top+'–'+(top+validRows-1), colRange=left+'–'+(left+validCols-1);
   // Enlarge the block for readability. Its first and last positions stay
   // flush with the matrix edges, including the 192-step reduction.
-  const W=144,H=96, width=bw*.625,height=bh*.625;
+  const W=144,H=96,width=bw*.625,height=bh*.625;
   const x=colCount>1?(W-width)*c/(colCount-1):0;
   const y=rowCount>1?(H-height)*r/(rowCount-1):0;
   const partial=validCols<bw||validRows<bh;
@@ -529,11 +593,35 @@ function tile(letter,h,w,r,c,validRows,validCols){
     </pattern></defs>
     <rect width="${width}" height="${height}" fill="url(#pad-${letter})"
           stroke="currentColor" stroke-dasharray="3 2" rx="1.8"/>`:'';
+  // In detail mode one element always spans 1.5 SVG units on both axes.
+  // The validity mask is drawn at its exact size with no minimum-area clamp.
+  const scaledW=bw*1.5, scaledH=bh*1.5;
+  const mask=detail?`
+    <defs>
+      <pattern id="mask-${letter}" width="6" height="6" patternUnits="userSpaceOnUse">
+        <path d="M-1 1L1 -1 M0 6L6 0 M5 7L7 5" stroke="currentColor" opacity=".35"/>
+      </pattern>
+      <pattern id="grid-${letter}" width="12" height="12" patternUnits="userSpaceOnUse">
+        <path d="M0 12V0H12" stroke="var(--well)" opacity=".32" fill="none"/>
+      </pattern>
+    </defs>
+    <g transform="translate(${(W-scaledW)/2} ${(H-scaledH)/2})">
+      <rect width="${scaledW}" height="${scaledH}" fill="var(--cell)" stroke="currentColor" stroke-width=".8"/>
+      ${partial?`<rect width="${scaledW}" height="${scaledH}" fill="url(#mask-${letter})"/>`:''}
+      <rect class="true-area" width="${validCols*1.5}" height="${validRows*1.5}" fill="currentColor"/>
+      <rect width="${scaledW}" height="${scaledH}" fill="url(#grid-${letter})"/>
+    </g>`:null;
+  const caption=detail
+    ?`${validRows}×${validCols} / ${bh}×${bw}`
+    :size;
+  const description=detail
+    ?`<span>有效 ${validRows*validCols}</span><span>${isA||isB?'补零':'跳过'} ${bh*bw-validRows*validCols}</span>`
+    :`<span>行 ${rowRange}</span><span>列 ${colRange}</span>`;
   return `<figure style="color:${color}">
     <strong>${letter} · ${h}×${w}</strong>
     <svg role="img" aria-label="${label}" viewBox="-3 -3 150 102">
       <title>${label}</title>
-      <rect width="144" height="96" fill="var(--cell)" rx="2" stroke="var(--sub)" stroke-width=".85"/>
+      ${mask??`<rect width="144" height="96" fill="var(--cell)" rx="2" stroke="var(--sub)" stroke-width=".85"/>
       <path d="${grid}" stroke="var(--rule)" fill="none" stroke-width=".8"/>
       <g fill="currentColor" opacity=".13">${track}</g>
       <g class="active-tile" transform="translate(${x} ${y})">
@@ -542,9 +630,9 @@ function tile(letter,h,w,r,c,validRows,validCols){
               stroke="currentColor" stroke-width="1.1"/>
         <rect x="1.25" y="1.25" width="${blockW-2.5}" height="${blockH-2.5}" rx="1"
               fill="none" stroke="var(--well)" stroke-opacity=".23" stroke-width=".7"/>
-      </g>
+      </g>`}
     </svg>
-    <figcaption><span>${size}</span><small>行 ${rowRange} · 列 ${colRange}</small></figcaption>
+    <figcaption><span>${caption}</span><small>${description}</small></figcaption>
   </figure>`;
 }
 function render(){
@@ -555,8 +643,15 @@ function render(){
  $('slider').value=t;
  $('first').setAttribute('aria-pressed',String(t===0));$('last').setAttribute('aria-pressed',String(t===steps-1));
  $('map').innerHTML=tile('A',M,N,pm,t,u,w)+'<b>×</b>'+tile('B',N,K,t,pk,w,v)+'<b>→</b>'+tile('C',M,K,pm,pk,u,v);
- set('mapNote',steps===2?'实色为有效区域，斜纹为补零或跳过的部分。色块已放大，实际范围见图下的行列下标。':'实色为当前分块，浅色为沿 N 维移动的范围。色块已放大，实际范围见图下的行列下标。');
- set('summary','第 '+(t+1)+' / '+steps+' 轮 · n = '+range(d,w)+' · C 行 '+range(a,u)+'，列 '+range(b,v));
+ $('slider').setAttribute('aria-valuetext','第 '+(t+1)+' 轮，共 '+steps+' 轮');
+ $('backRound').disabled=t===0;
+ $('nextRound').disabled=t===steps-1;
+ $('accDone').style.width=((d+w)/N*100)+'%';
+ set('mapNote',detail
+   ?'按真实比例显示当前块。实色为有效位置，斜纹为补零或跳过的位置。每个网格为 8 × 8 个元素。'
+   :'色块放大示意当前位置，浅色带标出移动范围。'+(steps===2?'选择「块内比例」可查看实际占比。':''));
+ set('summary','第 '+(t+1)+' / '+steps+' 轮 · n = '+range(d,w));
+ set('accValue','全 1 输入 · acc[0,0] = '+d+' + '+w+' = '+(d+w));
  const host='CPU · Python',reg='GPU · 通常位于寄存器',ct='编译期',ptr='地址计算 · 寄存器或指令偏移',load='显存 / 缓存 → GPU 片上数据',pred='GPU · 逻辑谓词',out='C['+a+','+b+']';
  const info={
  1:['torch',host,'Python 模块','torch.Tensor','用于 solve 的张量类型标注，矩阵乘法由 kernel 完成。'],
@@ -589,6 +684,15 @@ function render(){
  }[line];
  describe(info);
 }
+function setDetail(value){
+ detail=value;
+ pressed($('overview'),!value);pressed($('detail'),value);
+ render()
+}
+$('overview').onclick=()=>setDetail(false);
+$('detail').onclick=()=>setDetail(true);
+$('backRound').onclick=()=>{$('round').value=Math.max(0,+$('round').value-1);render()};
+$('nextRound').onclick=()=>{$('round').value=Math.min(steps-1,+$('round').value+1);render()};
 $('small').onclick=()=>setup(true);$('large').onclick=()=>setup(false);
 $('first').onclick=()=>{$('round').value=0;render()};$('last').onclick=()=>{$('round').value=steps-1;render()};
 $('pos').onchange=$('round').onchange=render;
