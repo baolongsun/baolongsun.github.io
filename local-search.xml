@@ -89,21 +89,20 @@
     
     
   </entry>
-  
-  
-  
-  
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
+<!-- AUTO-SEARCH-START -->
+  <entry>
+    <title>LeetGPU Matrix Multiplication：用 Triton 分块计算矩阵乘法</title>
+    <link href="/ai-infra/matrix-multiplication-triton.html"/>
+    <url>/ai-infra/matrix-multiplication-triton.html</url>
+    <content type="html"><![CDATA[<p>从 C[0,1] 的一次点积到 64 × 64 输出块，逐行查看 Triton 的二维指针、掩码和 FP32 累加器。切换评测尺寸和尾块示例，看懂 N 维补零与写回。</p>]]></content>
+    <tags>
+      <tag>AI Infra</tag>
+      <tag>Triton</tag>
+    </tags>
+  </entry>
+<!-- AUTO-SEARCH-END -->
+
 <!-- AUTO-SEARCH-START -->
   <entry>
     <title>LeetGPU Vector Addition：两向量之和的 Triton 写法详解</title>
@@ -140,5 +139,4 @@
     </tags>
   </entry>
 <!-- AUTO-SEARCH-END -->
-  
-  </search>
+</search>

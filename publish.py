@@ -106,7 +106,9 @@ def update_archives(posts):
                 '    </a>'
             ).format(url=p["url"], mmdd=mmdd, title=p["title"])
             parts.append(entry)
-    content = replace_between(content, "\n    \n".join(parts))
+    content = replace_between(content, "\n\n".join(parts))
+    total = content.count('class="list-group-item list-group-item-action"')
+    content = re.sub(r'共计 [0-9]+ 篇文章', f'共计 {total} 篇文章', content, count=1)
     write_file(path, content)
     print("  Archives updated")
 
@@ -180,9 +182,17 @@ def update_tag_pages(posts):
         page = page.replace("#python", "#" + tag)
         page = re.sub(r"<title>.*?</title>", "<title>{} - Baolong</title>".format(tag), page)
         page = re.sub(r'data-typed-text=".*?"', 'data-typed-text="{}"'.format(tag), page)
-        old_items = re.findall(r'<a href="/2023/.*?" class="list-group-item.*?</a>', page, re.DOTALL)
+        page = page.replace('标签 - python', '标签 - ' + tag)
+        page = re.sub(r'共计 [0-9]+ 篇文章', f'共计 {len(cps)} 篇文章', page, count=1)
+        # The template has one sample post. Generate the whole year list for each tag.
+        start = page.index('<p class="h5">', page.index('<div class="list-group">'))
+        end = page.index('\n</div>', start)
         new_items = []
+        year = None
         for p in cps:
+            if p["date"][:4] != year:
+                year = p["date"][:4]
+                new_items.append(f'<p class="h5">{year}</p>')
             entry = (
                 '<a href="{url}" class="list-group-item list-group-item-action">\n'
                 '      <time>{date}</time>\n'
@@ -190,11 +200,7 @@ def update_tag_pages(posts):
                 '    </a>'
             ).format(url=p["url"], date=p["date"][:10], title=p["title"])
             new_items.append(entry)
-        for i, old in enumerate(old_items):
-            if i < len(new_items):
-                page = page.replace(old, new_items[i], 1)
-            else:
-                page = page.replace(old, "")
+        page = page[:start] + "\n    ".join(new_items) + page[end:]
         write_file(os.path.join(tag_dir, "index.html"), page)
         print("  Tag page: tags/{}/".format(slug))
 
@@ -218,8 +224,8 @@ def update_search(posts):
             '<!-- AUTO-SEARCH-END -->'
         ).format(title=p["title"], url=p["url"], excerpt=esc, tags=tags_xml)
         entries.append(entry)
-    insert = "\n" + "\n\n".join(entries) + "\n  \n  "
-    content = content.replace("</search>", insert + "</search>")
+    insert = "\n\n" + "\n\n".join(entries) + "\n"
+    content = content.rstrip().removesuffix("</search>").rstrip() + insert + "</search>\n"
     write_file(path, content)
     print("  Search index updated")
 

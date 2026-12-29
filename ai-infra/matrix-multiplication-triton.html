@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LeetGPU Matrix Multiplication：用 Triton 分块计算矩阵乘法</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: #0f1117; color: #e0e0e0; padding: 24px; min-width: 320px; max-width: 920px; margin: 0 auto; line-height: 1.8; }
+h1 { font-size: 28px; color: #fff; margin: 32px 0 8px; line-height: 1.3; }
+h2 { font-size: 22px; color: #7eb8ff; margin: 36px 0 12px; border-bottom: 1px solid #2a2d3a; padding-bottom: 6px; }
+h3 { font-size: 18px; color: #c0c5d4; margin: 24px 0 8px; }
+p { font-size: 15px; color: #c8cde0; margin: 10px 0; }
+strong { color: #fff; }
+a { color: #7eb8ff; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: "Cascadia Code", "Consolas", monospace; font-size: 13px; background: #1a1c24; color: #7eb8ff; padding: 2px 6px; border-radius: 3px; }
+pre { background: #0d0f15; border: 1px solid #1e2130; border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 12px 0; }
+pre code { background: none; color: #c8cde0; padding: 0; font-size: 13px; line-height: 1.7; }
+blockquote { border-left: 3px solid #7eb8ff; background: #11131a; padding: 10px 16px; margin: 14px 0; color: #9aa0b0; font-size: 14px; }
+blockquote p { margin: 4px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 14px 0; }
+th { background: #1e2130; color: #7eb8ff; padding: 9px 12px; text-align: left; border: 1px solid #2a2d3a; font-weight: 600; }
+td { background: #161821; padding: 9px 12px; border: 1px solid #2a2d3a; color: #c0c5d4; line-height: 1.6; }
+td code, th code { white-space: nowrap; }
+tr:hover td { background: #1c1f2a; }
+.subtitle { color: #8b90a0; font-size: 14px; margin-bottom: 24px; }
+.comment { color: #6a7387; }
+.kw { color: #b388ff; }
+.fn { color: #7eb8ff; }
+.num { color: #ffab70; }
+.note { background: #11131a; border: 1px solid #2a2d3a; border-radius: 6px; padding: 12px 16px; margin: 14px 0; font-size: 14px; color: #9aa0b0; }
+ul, ol { margin: 10px 0 10px 24px; color: #c8cde0; font-size: 15px; }
+li { margin: 6px 0; }
+.footer { margin: 48px 0 24px; padding-top: 16px; border-top: 1px solid #2a2d3a; color: #6a7387; font-size: 13px; }
+</style>
+<style>
+.labbar,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;color:#adc0da}
+.labbar{background:#131c28}
+.labbar label{display:flex;align-items:center;gap:6px}
+select{font:13px var(--mono);background:#101722;color:#d7e6fa;border:1px solid #39475c;border-radius:5px;padding:6px}
+#copy{margin-left:auto;color:var(--mint)}
+#map{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:14px;align-items:center;padding:17px 28px 12px;max-width:710px;margin:auto;text-align:center;color:#7992ac}
+#map figure{margin:0;min-width:0;font:13px var(--mono)}
+#map svg{width:100%;display:block;max-height:104px;margin:7px auto}
+#map span{font:12px var(--mono);color:#acbfd7}
+#summary{font:13px/1.8 var(--mono);padding:0 12px 14px;text-align:center;color:#d5e3f8}
+.duo{display:grid;grid-template-columns:56% 44%;border-top:1px solid var(--line)}
+#lines{overflow:auto;max-height:496px;padding:10px 0}
+.line{display:flex;white-space:pre;background:transparent;padding:0 14px 0 0;color:#d1dcea;width:max-content;min-width:100%;text-align:left;border:none;border-radius:0;font:12.5px/2 var(--mono);border-left:3px solid transparent}
+.line:hover{background:#162131}.line[aria-pressed=true]{background:#143035;border-color:var(--mint)}
+.line i{width:38px;text-align:right;padding-right:12px;color:#8294b2;user-select:none;font-style:normal}
+#panel{background:#121b28;border-left:1px solid var(--line);padding:18px;min-width:0}
+#panel h3{font:600 16px/1.5 var(--mono);margin:0 0 10px;color:var(--mint)}
+#panel p{font-size:14px;margin:7px 0 11px}
+#panel b{font:12px/1.6 var(--mono);color:#98afd0;display:block;padding-top:7px}
+#panel samp{display:block;font:13px/1.8 var(--mono);color:#d9e6fa;overflow-wrap:anywhere}
+#panel pre{font:13px/1.8 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--gold);margin:6px 0;padding:11px}
+.lab footer{font-size:12px;padding:10px 14px;color:#a7b6cd;border-top:1px solid var(--line)}
+@media(max-width:850px){.duo{grid-template-columns:100%}#lines{max-height:245px}.line{line-height:2.3}#panel{border-left:none;border-top:1px solid var(--line)}#map{padding:15px 8px 8px;gap:4px}#map figure,#map span{font-size:11px}.tools,.labbar{padding:10px;gap:6px}#copy{margin-left:0}.tools button{padding:6px 8px}}
+</style>
+<style>
+:root{color-scheme:dark;--line:#2a3443;--mint:#76e1ca;--blue:#93c5ff;--gold:#ffbf84;--mono:"SFMono-Regular",Menlo,Consolas,monospace}
+body{max-width:1060px;padding:24px 38px 60px;font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:#0e1118;color:#dce3f0;line-height:1.85}
+header,main{max-width:840px;margin:auto}
+.top{display:flex;justify-content:space-between;align-items:center;font:12px var(--mono);color:#a5b3c9;border-bottom:1px solid var(--line);padding:6px 0 17px;gap:12px}
+.top b{color:var(--mint);letter-spacing:1.4px}
+h1{font-size:clamp(26px,4.2vw,38px);line-height:1.36;margin:30px 0 10px;letter-spacing:-.025em;text-wrap:balance}
+h2{font-size:22px;color:#eef4ff;border:0;padding:0;line-height:1.5;margin:42px 0 14px;scroll-margin-top:20px}
+h2 small{display:inline-block;font:600 14px var(--mono);letter-spacing:.05em;color:var(--mint);padding-right:12px}
+h3{color:#c9d9ef;line-height:1.55}
+p,li{font-size:16px;color:#c6d0e0}p{margin:14px 0}
+a{color:var(--blue)}a:hover{color:var(--mint)}
+.subtitle,.footer,.vx-env,.vx-hint,.vx-sec,.vx-legend-label,.vx-top-label{color:#9baac1}
+.subtitle{margin:0 0 20px;font-size:13px}
+.jump{display:flex;gap:8px 21px;flex-wrap:wrap;border-block:1px solid var(--line);padding:11px 0;margin:24px 0;font-size:14px}
+code,pre,.vx-line,.vx-val,.vx-panel-title{font-family:var(--mono)}
+code{font-size:.87em;background:#192332;color:#a6ceff;border-radius:4px;overflow-wrap:anywhere}
+pre{border:1px solid var(--line);background:#0a0e15;border-radius:9px;padding:17px 19px;line-height:1.7}
+pre code{font-size:13px;overflow-wrap:normal}
+.comment{color:#8b9bb3}.kw{color:#c8afff}.fn{color:var(--mint)}
+.note,blockquote{border:0;border-left:3px solid var(--mint);background:#121e24;border-radius:0 7px 7px 0;padding:12px 18px;color:#bbd4d9;font-size:15px}
+.scroll{overflow:auto;margin:18px 0;border:1px solid var(--line);border-radius:8px}
+table{margin:0;font-size:14px}th,td{border:0;padding:10px 14px;vertical-align:top}th{background:#1a2331;color:#b6d5fc}td{border-top:1px solid var(--line);background:#131923;color:#c8d3e4}
+.vx,.lab{margin:20px min(0px,max(-72px,calc(50% - 50vw + 25px)));border:1px solid #324158;border-radius:10px;background:#0a0f17;overflow:hidden}
+.vx-code,.vx-line,.vx-val{background-color:#0a0f17}.vx-line{line-height:1.95;min-width:max-content}.vx-ln{color:#7e8ea8}.vx-line.active{border-color:var(--mint);background:#142e33}
+.vx-panel,.vx-top,.vx-legend{background:#131b27}.vx-panel{padding:18px}
+.vx-desc{color:#c5d1e3;font-size:14px}.vx-val{font-size:13px;color:#ffce96}.vx-badge,.vx-sec,.vx-stage{font-size:12px}
+.vx-pid.active,button[aria-pressed=true]:not(.line):not(.vx-line){background:#153337;color:var(--mint);border-color:#4ca695}
+button{font:13px var(--mono);padding:7px 11px;cursor:pointer;color:#cbd7eb;background:#172130;border:1px solid #39475c;border-radius:6px}
+button:hover{border-color:#99caff}button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+.footer{border-color:var(--line);line-height:2}
+@media(max-width:860px){.vx-code{max-height:270px}.vx-line{line-height:2.25}.vx-panel{padding:14px}.vx-env{margin-left:0}}
+@media(max-width:650px){body{padding:15px 17px 35px}h2{font-size:20px}h3{font-size:17px}p,li{font-size:15px}pre{padding:12px}td,th{padding:8px 10px;min-width:84px}table{font-size:13px}td:first-child{white-space:nowrap}.top{font-size:11px}.vx-top-label{width:100%}.vx-pid{font-size:12px;padding:7px}.vx-hint{padding-bottom:7px}.vx,.lab{margin-inline:-5px}.vx-badge{font-size:11px}.jump{gap:6px 15px}.subtitle{font-size:12px}}
+#plain{color:var(--blue);font-size:14px}summary{cursor:pointer}
+.vx-line.active .vx-ln{color:var(--mint)}.vx-line>span+span{flex-shrink:0}
+#vCopy{float:right;margin-left:10px;color:var(--mint)}#vsrc{display:block}
+.vx-hint{padding:10px 14px;border-bottom:1px solid var(--line)}
+@media(max-width:860px){.vx-code{scrollbar-gutter:stable}.vx-main>.vx-code,.vx-main>.vx-panel{flex:auto}}
+
+</style>
+</head>
+<body>
+<main><div class="top"><b>LEETGPU / 02</b><a href="vector-addition-triton.html">← 上一篇 · 向量加法</a></div>
+<h1>Matrix Multiplication<br>用 Triton 分块计算矩阵乘法</h1>
+<p class="subtitle">2026-12-29 · LeetGPU 刷题记录 · Easy · Triton 3.6.0 · NVIDIA Tesla T4</p>
+<p>上一题里，拿到下标 <code>i</code>，读两个数就能写出 <code>C[i]</code>。换成矩阵乘法，算一个 <code>C[m,k]</code> 得读完 A 的一行和 B 的一列。如果这一行刚刚读进来，能不能顺便把右边的 63 个结果也算了？</p>
+<p>这就是我把输出切成 <strong>64 × 64</strong> 小块的原因。一个 program 负责一块 C，每轮从 A 取 32 列、从 B 取 32 行，把乘积加进同一块 <code>acc</code>。下面可以点开任意一行，观察它在首块和尾块上分别做了什么。</p>
+<nav class="jump" aria-label="文章导航"><a href="#s1">题目</a><a href="#s2">分块</a><a href="#s3">交互代码</a><a href="#s4">地址计算</a><a href="#s5">尾块</a><a href="#s6">硬件</a><a href="#s7">验证</a></nav>
+<h2 id="s1"><small>01</small>从一个输出元素开始</h2>
+<p><a href="https://leetgpu.com/challenges/matrix-multiplication">LeetGPU 原题</a>给出三个按行连续存储的 float32 矩阵，各维范围为 1 到 8192。保留 <code>solve(a, b, c, M, N, K)</code> 的签名，直接写入传进来的 C。不能用外部矩阵乘法库。</p>
+<pre><code>A [M, N]  ×  B [N, K]  →  C [M, K]
+
+C[m,k] = Σ A[m,n] × B[n,k]    (0 ≤ n &lt; N)</code></pre>
+<p>拿题目的 2 × 2 样例，算右上角的 <code>C[0,1]</code>。固定 A 的第 0 行和 B 的第 1 列，让 n 从 0 走到 1。</p>
+<pre><code>A = [ 1  2 ]    B = [ 5  6 ]    C = [ 19  22 ]
+    [ 3  4 ]        [ 7  8 ]        [ 43  50 ]
+
+C[0,1] = 1 × 6 + 2 × 8 = 22</code></pre>
+<div class="note"><strong>先对齐字母。</strong> <a href="https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html">Triton 教程</a>沿 K 累加。这道题里两个输入共享的是 <strong>N</strong>。所以 grid 看 M 和 K，循环次数看 N。</div>
+<h2 id="s2"><small>02</small>一个 program 算哪一块</h2>
+<p>评测使用 <code>M=8192, N=6144, K=4096</code>。把输出沿行、列各切成 64，就得到 <code>grid=(128, 64)</code>，共 8192 个 program。看其中的 <code>(pm, pk) = (1, 0)</code>，它从头到尾只负责 C 的第 64～127 行、第 0～63 列。</p>
+<div class="scroll"><table>
+<tr><th>轮次 t</th><th>A 取哪些列</th><th>B 取哪些行</th><th>该块已累加的项数 / 元素</th></tr>
+<tr><td>0</td><td>0～31</td><td>0～31</td><td>32</td></tr>
+<tr><td>1</td><td>32～63</td><td>32～63</td><td>64</td></tr>
+<tr><td>191</td><td>6112～6143</td><td>6112～6143</td><td>6144</td></tr>
+</table></div>
+<p>每一轮 <code>[64,32] × [32,64]</code> 都得到 <code>[64,64]</code>。累加器在循环外清零，循环内更新 192 次，退出循环才写回。不同 program 写入的区域互不重叠，无需原子加。</p>
+<h2 id="s3"><small>03</small>逐行查看 Triton 代码</h2>
+<p>试试切换到「尾块示例」，选右下角和末轮，再点第 18、19、22、25 行。评测尺寸用亮点标出当前块的位置。尾块示例中，每格代表一块，亮色标出有效区域，虚线框标出完整分块。</p>
+<section class="lab" aria-label="分块矩阵乘法交互演示">
+<div class="labbar"><button id="large" aria-pressed="true">评测尺寸</button><button id="small" aria-pressed="false">尾块示例</button><span id="dims"></span><button id="copy">复制完整代码</button></div>
+<div class="tools"><label>输出块<select id="pos" aria-label="输出块"></select></label><span>累加轮</span><button id="first">首轮</button><button id="last">末轮</button><label>t<select id="round" aria-label="累加轮次"></select></label></div>
+<div id="map"></div><div id="summary"></div>
+<div class="duo"><div id="lines" aria-label="可点选代码"></div><aside id="panel" aria-live="polite"></aside></div>
+<footer>图中显示逻辑分块。寄存器分配、共享内存暂存和缓存命中取决于编译结果与硬件。代码可用方向键上下切换。</footer>
+</section>
+<details id="plain"><summary>展开纯文本源码</summary><pre><code id="src">import torch
+import triton
+import triton.language as tl
+
+
+@triton.jit
+def matmul(a, b, c, M, N, K,
+           BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr):
+    pm = tl.program_id(0)
+    pk = tl.program_id(1)
+    m = pm * BM + tl.arange(0, BM)
+    k = pk * BK + tl.arange(0, BK)
+    acc = tl.zeros((BM, BK), tl.float32)
+    for t in range(tl.cdiv(N, BN)):
+        n = t * BN + tl.arange(0, BN)
+        pa = a + m[:, None] * N + n[None, :]
+        pb = b + n[:, None] * K + k[None, :]
+        ma = (m[:, None] &lt; M) &amp; (n[None, :] &lt; N)
+        mb = (n[:, None] &lt; N) &amp; (k[None, :] &lt; K)
+        x = tl.load(pa, mask=ma, other=0.0)
+        y = tl.load(pb, mask=mb, other=0.0)
+        acc = tl.dot(x, y, acc, input_precision=&quot;ieee&quot;)
+    pc = c + m[:, None] * K + k[None, :]
+    mc = (m[:, None] &lt; M) &amp; (k[None, :] &lt; K)
+    tl.store(pc, acc, mask=mc)
+
+
+def solve(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, M: int, N: int, K: int):
+    BM, BN, BK = 64, 32, 64
+    grid = (triton.cdiv(M, BM), triton.cdiv(K, BK))
+    matmul[grid](a, b, c, M, N, K, BM, BN, BK, num_warps=4, num_stages=2)</code></pre></details>
+<h2 id="s4"><small>04</small>二维下标怎么变成显存地址</h2>
+<p>行优先存储时，向下走一行要跨过整行的元素。A 每行有 N 个元素，B 和 C 每行都有 K 个元素。指针加法的单位是元素，<strong>不用再乘 4</strong>。</p>
+<pre><code>pa = a + m[:, None] * N + n[None, :]
+pb = b + n[:, None] * K + k[None, :]
+pc = c + m[:, None] * K + k[None, :]</code></pre>
+<p>只看 <code>pa</code> 左上角的 2 × 3 个位置。设 N=35、m=[64,65]、n=[32,33,34]。<code>[:, None]</code> 把行号排成一列，<code>[None, :]</code> 把列号排成一行，两边相加时广播。</p>
+<pre><code>  [ 64 ] × 35 + [ 32  33  34 ]  =  [ 2272  2273  2274 ]
+  [ 65 ]                            [ 2307  2308  2309 ]
+    [2,1]           [1,3]                   [2,3]</code></pre>
+<p>同一行向右走 1，同一列向下走 35。这个结果还是相对 a 的偏移，直到 <code>tl.load</code> 才读到矩阵里的浮点数。B 换成 <code>n × K + k</code>，所以新一轮 n 增加 32 时，A 向右移 32 个元素，B 向下移 32 行。</p>
+<h2 id="s5"><small>05</small>为什么输入补零，输出只加掩码</h2>
+<p>评测尺寸恰好整除分块，容易掩盖错误。改用 <code>[67,35] × [35,70]</code>，盯住右下角的 program (1,1)。它只有 3 行、6 列需要写，最后一轮 n 也只剩 32、33、34 三个有效下标。</p>
+<div class="scroll"><table>
+<tr><th>位置</th><th>有效区域</th><th>越界时怎么办</th></tr>
+<tr><td>读 A</td><td>3 × 3 = 9</td><td>ma 为假，x 对应位置补 0</td></tr>
+<tr><td>读 B</td><td>3 × 6 = 18</td><td>mb 为假，y 对应位置补 0</td></tr>
+<tr><td>写 C</td><td>3 × 6 = 18</td><td>mc 为假，跳过写入</td></tr>
+</table></div>
+<p>令 A、B 的有效元素全为 1，跟踪 <code>C[64,64]</code>。首轮得到 32，末轮增加 3，最后写入 35。若只给 store 加掩码，读入时就可能越界。若 load 用了掩码却省略 <code>other=0.0</code>，无效项的值未定义，仍可能污染有效输出的点积。</p>
+<h2 id="s6"><small>06</small>数据放在哪里，分块省了什么</h2>
+<p>Python 在 CPU 上算 grid 并启动 kernel。A、B、C 的数据在 GPU 显存中，T4 用的是 GDDR6。加载时可能命中缓存，编译器也可能安排共享内存暂存。<code>acc</code> 通常分布在各线程的寄存器里，最终由 <code>tl.store</code> 写回 C。</p>
+<p>一个完整轮次加载 2 × 64 × 32 个 float，共 <strong>16 KiB</strong>。x 中的一个值可以用于 64 列，y 中的一个值可以用于 64 行。按乘、加各计一次，完成 2 × 64 × 64 × 32 = 262,144 次浮点运算。只算这轮的输入，平均每字节对应 16 次运算。这个比值没计入最终写回，也没有测量实际显存流量。</p>
+<p>把输出块放大能提高复用，同时也增加累加器的负担。这里 4 个 warp 共 128 个线程，4096 个结果平均每线程 32 个 float。地址、临时值也要占空间，因此这个平均数不能直接当成编译后的寄存器数量。</p>
+<h2 id="s7"><small>07</small>验证与调优</h2>
+<div class="note"><strong>LeetGPU 提交通过 · 121.69 ms</strong><br>2026-12-29，NVIDIA Tesla T4，Triton 3.6.0。上面的代码使用 64 × 32 × 64 分块，4 个 warp，2 个流水线阶段。</div>
+<p>按题面评测尺寸估算，2 × 8192 × 6144 × 4096 ≈ 4123 亿次浮点运算。除以本次提交用时 0.12169 秒，得到约 <strong>3.39 TFLOP/s</strong>。这是一次提交的有效吞吐量，便于以后换分块大小时比较。</p>
+
+<p>我还用 NumPy 在 CPU 上模拟相同的索引、掩码和分块累加，对照双精度矩阵乘法检查了 10 组输入。包括题目的两个样例、三维同时不整除的 <code>(67,35,70)</code> 和需要 192 轮的 <code>(128,6144,64)</code>。这些测试用来排查下标和边界错误，GPU 耗时单独看平台评测。</p>
+<p>精度上选用 <a href="https://triton-lang.org/main/python-api/generated/triton.language.dot.html"><code>tl.dot(..., input_precision="ieee")</code></a>，保留 FP32 输入精度，避免在支持 TF32 的设备上自动降低输入精度。浮点加法的顺序仍可能带来末位差异。</p>
+<p>下一步可以固定 BN=32，对比 64 × 64 和 128 × 64 两种输出块，先确认结果一致，再比较多次运行的中位耗时。若想复用 B，还可以试着让同一列上相邻的输出块靠近调度，观察 L2 命中率。</p>
+<div class="footer"><a href="vector-addition-triton.html">← 回看 Vector Addition</a> · <a href="https://leetgpu.com/challenges/matrix-multiplication">LeetGPU 原题</a> · <a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html">tl.load 文档</a> · <a href="#s3">返回交互代码 ↑</a></div>
+<script>
+(()=>{
+const $=id=>document.getElementById(id), set=(id,v)=>$(id).textContent=v;
+const source=$('src').textContent, lines=source.split('\n'), buttons=[];
+let M,N,K,rows,cols,steps,line=22;
+function choose(i,focus=false){
+  line=i;
+  buttons.forEach((btn,j)=>btn.setAttribute('aria-pressed',String(i===j)));
+  const b=buttons[i], box=$('lines');
+  if(focus)b.focus({preventScroll:true});
+  const y=b.getBoundingClientRect().top-box.getBoundingClientRect().top;
+  if(y<0||y+b.offsetHeight>box.clientHeight)box.scrollTop+=y-box.clientHeight*.48;
+  render();
+}
+lines.forEach((s,i)=>{
+  if(!s){$('lines').append(document.createElement('br'));return}
+  const b=document.createElement('button');buttons[i+1]=b;b.className='line';
+  const number=document.createElement('i');number.textContent=i+1;b.append(number);
+  for(const part of s.split(/(\b(?:import|def|as|for|in|range|tl\.\w+|triton\.\w+|\d+)\b)/)){
+    const el=document.createElement('span');el.textContent=part;
+    if(/^\d/.test(part))el.className='num';
+    else if(part.includes('.'))el.className='fn';
+    else if(/^(import|def|for|in|as|range)$/.test(part))el.className='kw';
+    b.append(el);
+  }
+  b.onclick=()=>choose(i+1);
+  b.onkeydown=e=>{
+    if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+    e.preventDefault();let j=i+1;do{j+=e.key==='ArrowDown'?1:-1}while(j>0&&j<=lines.length&&!buttons[j]);
+    if(buttons[j])choose(j,true)
+  };
+  $('lines').append(b)
+});
+function setup(small){
+  [M,N,K]=small?[67,35,70]:[8192,6144,4096];
+  rows=Math.ceil(M/64);cols=Math.ceil(K/64);steps=Math.ceil(N/32);
+  for(const key of ['large','small'])$(key).setAttribute('aria-pressed',String(small===(key==='small')));
+  set('dims','M '+M+'   ·   N '+N+'   ·   K '+K);
+  $('pos').replaceChildren();$('round').replaceChildren();
+  [[0,0,'左上'],[0,cols-1,'右上'],[rows-1,0,'左下'],[rows-1,cols-1,'右下']].forEach(([r,c,label])=>$('pos').add(new Option(label+' ('+r+', '+c+')',r+','+c)));
+  for(let t=0;t<steps;t++)$('round').add(new Option(t,t));
+  if(small){$('pos').selectedIndex=3;$('round').value=steps-1}
+  render()
+}
+function tile(letter,h,w,rr,cc,r,c,vr,vc,color,desc){
+  const x=10+136*c/cc,y=4+90*r/rr,dx=136/cc,dy=90/rr;
+  let shape='<rect x="10" y="4" width="136" height="90" rx="2" fill="#152033" stroke="#41526b"/>';
+  for(let i=1;i<Math.min(8,rr);i++)shape+='<path stroke="#29394d" d="M10 '+(4+90*i/Math.min(8,rr))+'h136"/>';
+  for(let i=1;i<Math.min(8,cc);i++)shape+='<path stroke="#29394d" d="M'+(10+136*i/Math.min(8,cc))+' 4v90"/>';
+  shape+='<rect x="'+x+'" y="'+y+'" width="'+dx+'" height="'+dy+'" fill="'+color+'" fill-opacity=".12" stroke="'+color+'" stroke-dasharray="3 2"/>';
+  shape+='<rect x="'+x+'" y="'+y+'" width="'+dx*vc+'" height="'+dy*vr+'" fill="'+color+'"/>';
+  if(rr>8)shape+='<circle cx="'+(x+dx/2)+'" cy="'+(y+dy/2)+'" r="4" stroke="'+color+'" fill="'+color+'"/>';
+  return '<figure style="color:'+color+'">'+letter+' · '+h+'×'+w+'<svg aria-hidden="true" viewBox="0 -2 156 102">'+shape+'</svg><span>'+desc+'</span></figure>'
+}
+function render(){
+ const [pm,pk]=$('pos').value.split(',').map(Number),t=+$('round').value;
+ const a=64*pm,b=64*pk,d=32*t,u=Math.min(64,M-a),v=Math.min(64,K-b),w=Math.min(32,N-d);
+ const range=(i,n)=>i+'…'+(i+n-1), idx=(i,n)=>'['+i+', '+(i+1)+', …, '+(i+n-1)+']';
+ const count=(r,c,n)=>r+' × '+c+' = '+r*c+' 个 True\n'+(n-r*c)+' 个 False';
+ $('first').setAttribute('aria-pressed',String(t===0));$('last').setAttribute('aria-pressed',String(t===steps-1));
+ $('map').innerHTML=tile('A',M,N,rows,steps,pm,t,u/64,w/32,'#8cc3ff',u+'×'+w+' 有效')+'<b>×</b>'+tile('B',N,K,steps,cols,t,pk,w/32,v/64,'#ffbd80',w+'×'+v+' 有效')+'<b>→</b>'+tile('C',M,K,rows,cols,pm,pk,u/64,v/64,'#77e3c9',u+'×'+v+' 输出');
+ set('summary','第 '+(t+1)+' / '+steps+' 轮 · n = '+range(d,w)+' · C 行 '+range(a,u)+'，列 '+range(b,v));
+ const host='CPU · Python',reg='GPU · 通常位于寄存器',ct='编译期',ptr='地址计算 · 寄存器或指令偏移',load='显存 / 缓存 → GPU 片上数据',pred='GPU · 逻辑谓词',out='C['+a+','+b+']';
+ const info={
+ 1:['torch',host,'Python 模块','torch.Tensor','用于 solve 的张量类型标注，矩阵乘法由 kernel 完成。'],
+ 2:['triton',host,'Python 模块','triton.jit · triton.cdiv','提供即时编译和启动配置。'],
+ 3:['tl',ct,'Triton 语言模块','triton.language','定义 kernel 内部使用的张量、加载、点积和存储操作。'],
+ 6:['@triton.jit',host+' → '+ct,'JIT 函数','matmul','首次使用对应配置时生成 GPU 代码，后续可复用编译缓存。'],
+ 7:['matmul',host+' → GPU 参数','3 × 指针 + 3 × int32','M = '+M+'，N = '+N+'，K = '+K,'a、b、c 指向行优先的 GPU 数据。传递指针即可，无需复制整个张量。'],
+ 8:['BM · BN · BK',ct,'3 × constexpr','64，32，64','编译器据此确定块形状。BN 控制每轮累加多少项。'],
+ 9:['pm','GPU · program 编号','int32 标量',pm+'，取值范围 0…'+(rows-1),'第 0 维选取输出的行块。'],
+ 10:['pk','GPU · program 编号','int32 标量',pk+'，取值范围 0…'+(cols-1),'第 1 维选取输出的列块。'],
+ 11:['m',reg,'[64] · int32',idx(a,64)+'\n有效 '+u+' 行','A 和 C 共用这组行号。每次换到下一行块，起点增加 64。'],
+ 12:['k',reg,'[64] · int32',idx(b,64)+'\n有效 '+v+' 列','B 和 C 共用这组列号。'],
+ 13:['acc 初始化',reg,'[64,64] · float32','4096 个 0，共 16 KiB 逻辑数据','每个 program 在进入循环前初始化一次。放进循环会丢掉前几轮的和。'],
+ 14:['t',reg,'循环标量 · int32','t = '+t+'，共 '+steps+' 轮','在同一块输出上沿 N 推进。每个 program 都要独自走完全部轮次。'],
+ 15:['n',reg,'[32] · int32',idx(d,32)+'\n有效 '+w+' 项','A 的列号与 B 的行号同步变化，末轮最多只有 32 项。'],
+ 16:['pa',ptr,'[64,32] · ptr<float32>','pa[0,0] = a + '+(a*N+d)+'\npa[1,0] = a + '+((a+1)*N+d),'[64,1] 的行起点与 [1,32] 的列偏移相加。A 的行跨度为 '+N+' 个元素。'],
+ 17:['pb',ptr,'[32,64] · ptr<float32>','pb[0,0] = b + '+(d*K+b)+'\npb[1,0] = b + '+((d+1)*K+b),'B 的行跨度为 '+K+'。n 在此处变成行号，k 提供列偏移。'],
+ 18:['ma',pred,'[64,32] · bool',count(u,w,2048),'A 同时检查 m < M 和 n < N，只有两项都成立才能读。'],
+ 19:['mb',pred,'[32,64] · bool',count(w,v,2048),'B 的行号 n 与列号 k 必须同时有效。'],
+ 20:['x',load,'[64,32] · float32','x[0,0] = A['+a+','+d+']\n读取 '+u*w+' 个数，补 '+(2048-u*w)+' 个 0','每行参与这一轮的点积。实际输入数值由平台提供。'],
+ 21:['y',load,'[32,64] · float32','y[0,0] = B['+d+','+b+']\n读取 '+w*v+' 个数，补 '+(2048-w*v)+' 个 0','每列提供一组权重。若命中缓存，加载无需再次访问显存。'],
+ 22:['acc ← x @ y + acc',reg,'[64,32] × [32,64] → [64,64]','假设有效输入全为 1\n'+out+' 对应的部分和\n'+d+' + '+w+' = '+(d+w),'这一轮只增加 '+w+' 个有效乘积。'+(t===steps-1?'累加完成，接下来可以写回。':'还需 '+(steps-t-1)+' 轮，暂不写 C。')],
+ 23:['pc',ptr,'[64,64] · ptr<float32>','pc[0,0] = c + '+(a*K+b),'输出每行有 K 个元素。写回地址与轮次 t 无关。'],
+ 24:['mc',pred,'[64,64] · bool',count(u,v,4096),'N 已经在循环中消去，只需要检查 m 和 k。'],
+ 25:['tl.store','寄存器 → 缓存 / 显存','[64,64] · float32','全部 '+steps+' 轮结束后写 '+u*v+' 个值\n全 1 输入时 '+out+' = '+N,'选中某一轮可以看当时的输入，但这行只在循环结束后执行一次。'],
+ 28:['solve',host+' · 张量数据在 GPU','torch.Tensor · float32','A ['+M+','+N+']\nB ['+N+','+K+']\nC ['+M+','+K+']','平台提供三个张量，结果写回 c。'],
+ 29:['分块参数',host+' → '+ct,'3 × Python int','BM = 64，BN = 32，BK = 64','每个输出块最多有 4096 个有效值。'],
+ 30:['grid',host,'tuple[int, int]','('+rows+', '+cols+') → '+rows*cols+' 个 program','两个维度分别向上取整。最后一块不足 64 也要启动。'],
+ 31:['matmul[grid]',host+' → GPU','kernel launch','4 warps · 128 线程 / program\nnum_stages = 2','四个 warp 协作计算一块输出。num_stages 用于配置编译器流水线。']
+ }[line];
+ $('panel').replaceChildren();
+ function add(tag,content){let el=document.createElement(tag);el.textContent=content;$('panel').append(el)}
+ add('h3','L'+line+' · '+info[0]);add('b','存储位置 / 执行阶段');add('samp',info[1]);add('b','维度与类型');add('samp',info[2]);add('b','当前取值');add('pre',info[3]);add('p',info[4])
+}
+$('small').onclick=()=>setup(true);$('large').onclick=()=>setup(false);
+$('first').onclick=()=>{$('round').value=0;render()};$('last').onclick=()=>{$('round').value=steps-1;render()};
+$('pos').onchange=$('round').onchange=render;
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(source+'\n');set('copy','已复制')}catch(e){$('plain').open=true;const r=document.createRange();r.selectNodeContents($('src'));const s=getSelection();s.removeAllRanges();s.addRange(r);set('copy','源码已选中，请手动复制')}setTimeout(()=>set('copy','复制完整代码'),2500)};
+setup(false);choose(22);
+})();
+
+</script>
+</main>
+</body>
+</html>

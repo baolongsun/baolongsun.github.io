@@ -34,55 +34,6 @@ ul, ol { margin: 10px 0 10px 24px; color: #c8cde0; font-size: 15px; }
 li { margin: 6px 0; }
 .footer { margin: 48px 0 24px; padding-top: 16px; border-top: 1px solid #2a2d3a; color: #6a7387; font-size: 13px; }
 </style>
-</head>
-<body>
-
-<h1>LeetGPU Vector Addition：两向量之和的 Triton 写法详解</h1>
-<p class="subtitle">2026-12-28 · LeetGPU 刷题记录 · Easy · Triton 3.6.0 · NVIDIA Tesla T4</p>
-
-<p>这是 LeetGPU 的第一题 <a href="https://leetgpu.com/challenges/vector-addition" target="_blank">Vector Addition</a>：对两个等长的 float32 向量做逐元素加法（"两数之和"的 GPU 版——不是 LeetCode 那个哈希表题，而是两<strong>向量</strong>之和）。题目本身一行加法就能写对，但它是一道<strong>纯内存带宽受限</strong>的题，所有优化都落在访存上，非常适合用来把 Triton 的编程模型讲透。本文记录 Triton 解法，并逐个变量代入实际评测规模，解释每一行到底在算什么。</p>
-
-<h2>1. 题目与评测设置</h2>
-<ul>
-<li>输入 <code>A</code>、<code>B</code>，输出 <code>C</code>，均为 GPU 上的 float32 张量，长度 <code>N</code>；要求 <code>C[i] = A[i] + B[i]</code></li>
-<li>约束：<code>1 ≤ N ≤ 1e8</code>；不允许外部库，<code>solve</code> 签名不能改</li>
-<li>Triton 环境下 <code>solve(a, b, c, N)</code> 收到的是 <code>torch.Tensor</code>（CUDA 环境则是裸 device 指针）</li>
-<li>性能按 <code>N = 25,000,000</code> 在 Tesla T4 上测</li>
-</ul>
-
-<h2>2. 先算账：为什么这是纯带宽题</h2>
-<p>25M 个元素 × 3 个数组（读 A、读 B、写 C）× 4 字节 ≈ <strong>300 MB</strong> 数据搬运。T4 显存带宽标称 320 GB/s，理论下限约 <strong>0.94 ms</strong>。计算本身只有一次浮点加法，完全不值钱——kernel 快不快，就看能不能把带宽吃满。而吃满带宽的关键是<strong>向量化访存</strong>：让每条 load/store 指令搬 128 bit（4 个 float），而不是 32 bit。</p>
-
-<h2>3. Triton 解答</h2>
-<pre><code><span class="kw">import</span> torch
-<span class="kw">import</span> triton
-<span class="kw">import</span> triton.language <span class="kw">as</span> tl
-
-
-<span class="fn">@triton.jit</span>
-<span class="kw">def</span> <span class="fn">vector_add_kernel</span>(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):
-    pid = tl.program_id(axis=<span class="num">0</span>)
-    offs = pid * BLOCK_SIZE + tl.arange(<span class="num">0</span>, BLOCK_SIZE)
-    <span class="comment"># 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存</span>
-    offs = tl.max_contiguous(tl.multiple_of(offs, BLOCK_SIZE), BLOCK_SIZE)
-    mask = offs &lt; n_elements
-    x = tl.load(a + offs, mask=mask)
-    y = tl.load(b + offs, mask=mask)
-    tl.store(c + offs, x + y, mask=mask)
-
-
-<span class="comment"># a, b, c are tensors on the GPU</span>
-<span class="kw">def</span> <span class="fn">solve</span>(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):
-    BLOCK_SIZE = <span class="num">1024</span>
-    grid = (triton.cdiv(N, BLOCK_SIZE),)
-    vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=<span class="num">4</span>)</code></pre>
-
-<p>没有 <code>threadIdx</code>、没有边界 if、没有尾部标量循环——这些全部由编译器代劳。下面把每个变量的取值掰开看。</p>
-
-<h2>4. 逐行详解：每个变量到底取什么值（交互版）</h2>
-<p>用实际评测规模 <code>N = 25,000,000</code>、<code>BLOCK_SIZE = 1024</code> 代入。</p>
-
-<!-- ===== 交互式逐行数据视图 ===== -->
 <style>
 .vx { border: 1px solid #2a2d3a; border-radius: 10px; background: #0d0f15; margin: 18px 0; overflow: hidden; }
 .vx-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #1e2130; background: #11131a; }
@@ -130,6 +81,98 @@ li { margin: 6px 0; }
   .vx-code { border-right: none; border-bottom: 1px solid #1e2130; }
 }
 </style>
+<style>
+:root{color-scheme:dark;--line:#2a3443;--mint:#76e1ca;--blue:#93c5ff;--gold:#ffbf84;--mono:"SFMono-Regular",Menlo,Consolas,monospace}
+body{max-width:1060px;padding:24px 38px 60px;font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:#0e1118;color:#dce3f0;line-height:1.85}
+header,main{max-width:840px;margin:auto}
+.top{display:flex;justify-content:space-between;align-items:center;font:12px var(--mono);color:#a5b3c9;border-bottom:1px solid var(--line);padding:6px 0 17px;gap:12px}
+.top b{color:var(--mint);letter-spacing:1.4px}
+h1{font-size:clamp(26px,4.2vw,38px);line-height:1.36;margin:30px 0 10px;letter-spacing:-.025em;text-wrap:balance}
+h2{font-size:22px;color:#eef4ff;border:0;padding:0;line-height:1.5;margin:42px 0 14px;scroll-margin-top:20px}
+h2 small{display:inline-block;font:600 14px var(--mono);letter-spacing:.05em;color:var(--mint);padding-right:12px}
+h3{color:#c9d9ef;line-height:1.55}
+p,li{font-size:16px;color:#c6d0e0}p{margin:14px 0}
+a{color:var(--blue)}a:hover{color:var(--mint)}
+.subtitle,.footer,.vx-env,.vx-hint,.vx-sec,.vx-legend-label,.vx-top-label{color:#9baac1}
+.subtitle{margin:0 0 20px;font-size:13px}
+.jump{display:flex;gap:8px 21px;flex-wrap:wrap;border-block:1px solid var(--line);padding:11px 0;margin:24px 0;font-size:14px}
+code,pre,.vx-line,.vx-val,.vx-panel-title{font-family:var(--mono)}
+code{font-size:.87em;background:#192332;color:#a6ceff;border-radius:4px;overflow-wrap:anywhere}
+pre{border:1px solid var(--line);background:#0a0e15;border-radius:9px;padding:17px 19px;line-height:1.7}
+pre code{font-size:13px;overflow-wrap:normal}
+.comment{color:#8b9bb3}.kw{color:#c8afff}.fn{color:var(--mint)}
+.note,blockquote{border:0;border-left:3px solid var(--mint);background:#121e24;border-radius:0 7px 7px 0;padding:12px 18px;color:#bbd4d9;font-size:15px}
+.scroll{overflow:auto;margin:18px 0;border:1px solid var(--line);border-radius:8px}
+table{margin:0;font-size:14px}th,td{border:0;padding:10px 14px;vertical-align:top}th{background:#1a2331;color:#b6d5fc}td{border-top:1px solid var(--line);background:#131923;color:#c8d3e4}
+.vx,.lab{margin:20px min(0px,max(-72px,calc(50% - 50vw + 25px)));border:1px solid #324158;border-radius:10px;background:#0a0f17;overflow:hidden}
+.vx-code,.vx-line,.vx-val{background-color:#0a0f17}.vx-line{line-height:1.95;min-width:max-content}.vx-ln{color:#7e8ea8}.vx-line.active{border-color:var(--mint);background:#142e33}
+.vx-panel,.vx-top,.vx-legend{background:#131b27}.vx-panel{padding:18px}
+.vx-desc{color:#c5d1e3;font-size:14px}.vx-val{font-size:13px;color:#ffce96}.vx-badge,.vx-sec,.vx-stage{font-size:12px}
+.vx-pid.active,button[aria-pressed=true]:not(.line):not(.vx-line){background:#153337;color:var(--mint);border-color:#4ca695}
+button{font:13px var(--mono);padding:7px 11px;cursor:pointer;color:#cbd7eb;background:#172130;border:1px solid #39475c;border-radius:6px}
+button:hover{border-color:#99caff}button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+.footer{border-color:var(--line);line-height:2}
+@media(max-width:860px){.vx-code{max-height:270px}.vx-line{line-height:2.25}.vx-panel{padding:14px}.vx-env{margin-left:0}}
+@media(max-width:650px){body{padding:15px 17px 35px}h2{font-size:20px}h3{font-size:17px}p,li{font-size:15px}pre{padding:12px}td,th{padding:8px 10px;min-width:84px}table{font-size:13px}td:first-child{white-space:nowrap}.top{font-size:11px}.vx-top-label{width:100%}.vx-pid{font-size:12px;padding:7px}.vx-hint{padding-bottom:7px}.vx,.lab{margin-inline:-5px}.vx-badge{font-size:11px}.jump{gap:6px 15px}.subtitle{font-size:12px}}
+#plain{color:var(--blue);font-size:14px}summary{cursor:pointer}
+.vx-line.active .vx-ln{color:var(--mint)}.vx-line>span+span{flex-shrink:0}
+#vCopy{float:right;margin-left:10px;color:var(--mint)}#vsrc{display:block}
+.vx-hint{padding:10px 14px;border-bottom:1px solid var(--line)}
+@media(max-width:860px){.vx-code{scrollbar-gutter:stable}.vx-main>.vx-code,.vx-main>.vx-panel{flex:auto}}
+
+</style>
+</head>
+<body>
+<main><div class="top"><b>LEETGPU / 01</b><a href="matrix-multiplication-triton.html">下一篇 · 矩阵乘法 →</a></div>
+
+<h1>Vector Addition<br>用 Triton 实现两个向量相加</h1>
+<p class="subtitle">2026-12-28 · LeetGPU 刷题记录 · Easy · Triton 3.6.0 · NVIDIA Tesla T4</p>
+
+<p>两个长度为 2500 万的向量相加，每个 program 处理 1024 个位置。最后一个 program 只剩 <strong>64 个有效元素</strong>，其余 960 个位置怎么办？这篇从 <a href="https://leetgpu.com/challenges/vector-addition">Vector Addition</a> 的一行加法出发，跟着下标走一遍读、算、写的过程。</p>
+
+<nav class="jump" aria-label="文章导航"><a href="#s1">题目</a><a href="#s3">Triton 代码</a><a href="#s4">逐行查看</a><a href="#s5">CUDA 对照</a><a href="#s7">T4 成绩</a></nav>
+<h2 id="s1"><small>01</small>题目与评测设置</h2>
+<ul>
+<li>输入 <code>A</code>、<code>B</code>，输出 <code>C</code>，均为 GPU 上的 float32 张量，长度 <code>N</code>；要求 <code>C[i] = A[i] + B[i]</code></li>
+<li>约束：<code>1 ≤ N ≤ 1e8</code>；不允许外部库，<code>solve</code> 签名不能改</li>
+<li>Triton 环境下 <code>solve(a, b, c, N)</code> 收到的是 <code>torch.Tensor</code>（CUDA 环境则是裸 device 指针）</li>
+<li>性能按 <code>N = 25,000,000</code> 在 Tesla T4 上测</li>
+</ul>
+
+<h2 id="s2"><small>02</small>先算账：为什么这是纯带宽题</h2>
+<p>25M 个元素 × 3 个数组（读 A、读 B、写 C）× 4 字节 ≈ <strong>300 MB</strong> 数据搬运。T4 显存带宽标称 320 GB/s，理论下限约 <strong>0.94 ms</strong>。计算本身只有一次浮点加法，完全不值钱——kernel 快不快，就看能不能把带宽吃满。而吃满带宽的关键是<strong>向量化访存</strong>：让每条 load/store 指令搬 128 bit（4 个 float），而不是 32 bit。</p>
+
+<h2 id="s3"><small>03</small>Triton 解答<button id="vCopy">复制代码</button></h2>
+<pre><code id="vsrc"><span class="kw">import</span> torch
+<span class="kw">import</span> triton
+<span class="kw">import</span> triton.language <span class="kw">as</span> tl
+
+
+<span class="fn">@triton.jit</span>
+<span class="kw">def</span> <span class="fn">vector_add_kernel</span>(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):
+    pid = tl.program_id(axis=<span class="num">0</span>)
+    offs = pid * BLOCK_SIZE + tl.arange(<span class="num">0</span>, BLOCK_SIZE)
+    <span class="comment"># 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存</span>
+    offs = tl.max_contiguous(tl.multiple_of(offs, BLOCK_SIZE), BLOCK_SIZE)
+    mask = offs &lt; n_elements
+    x = tl.load(a + offs, mask=mask)
+    y = tl.load(b + offs, mask=mask)
+    tl.store(c + offs, x + y, mask=mask)
+
+
+<span class="comment"># a, b, c are tensors on the GPU</span>
+<span class="kw">def</span> <span class="fn">solve</span>(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):
+    BLOCK_SIZE = <span class="num">1024</span>
+    grid = (triton.cdiv(N, BLOCK_SIZE),)
+    vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=<span class="num">4</span>)</code></pre>
+
+<p>没有 <code>threadIdx</code>、没有边界 if、没有尾部标量循环——这些全部由编译器代劳。下面把每个变量的取值掰开看。</p>
+
+<h2 id="s4"><small>04</small>逐行详解：每个变量到底取什么值（交互版）</h2>
+<p>用实际评测规模 <code>N = 25,000,000</code>、<code>BLOCK_SIZE = 1024</code> 代入。</p>
+
+<!-- ===== 交互式逐行数据视图 ===== -->
+
 
 <div class="vx" id="vx">
   <div class="vx-top">
@@ -139,15 +182,15 @@ li { margin: 6px 0; }
     <button class="vx-pid" data-pid="24414">pid = 24414（尾块）</button>
     <span class="vx-env">N = 25,000,000 · BLOCK_SIZE = 1024 · num_warps = 4（128 线程/program）</span>
   </div>
-  <div class="vx-hint">👆 点击左侧任意代码行，右侧显示该行数据的取值、维度、dtype 和存储位置（CPU 内存 / HBM / 缓存 / 寄存器）。</div>
+  <div class="vx-hint">试试选中尾块，再点第 12 行 mask。切换 pid 后，当前行的取值和说明会一起更新。</div>
   <div class="vx-main">
     <div class="vx-code" id="vxCode"></div>
-    <div class="vx-panel" id="vxPanel"></div>
+    <div class="vx-panel" id="vxPanel" aria-live="polite"></div>
   </div>
   <div class="vx-legend">
     <span class="vx-legend-label">存储位置图例：</span>
     <span class="vx-badge vx-loc-cpu">CPU 内存（host）</span>
-    <span class="vx-badge vx-loc-hbm">HBM（显存·全局内存）</span>
+    <span class="vx-badge vx-loc-hbm">显存（T4 · GDDR6）</span>
     <span class="vx-badge vx-loc-cache">L2 / L1 缓存</span>
     <span class="vx-badge vx-loc-reg">寄存器 / 谓词寄存器</span>
     <span class="vx-badge vx-loc-ct">编译期（IR / 常量，无运行时数据）</span>
@@ -156,9 +199,16 @@ li { margin: 6px 0; }
 
 <script>
 (function () {
+  const copy = document.getElementById('vCopy');
+  copy.onclick=async function(){
+    const code=document.getElementById('vsrc');
+    try { await navigator.clipboard.writeText(code.textContent); copy.textContent='已复制'; }
+    catch(e){const r=document.createRange();r.selectNodeContents(code);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);copy.textContent='请手动复制';}
+    setTimeout(()=>copy.textContent='复制代码',2500);
+  };
   var N = 25000000, B = 1024;
-  var LOC = { cpu: 'CPU 内存', hbm: 'HBM 显存', cache: 'L2/L1', reg: '寄存器', ct: '编译期' };
-  var STAGES = [['cpu','CPU 内存'],['hbm','HBM'],['cache','L2/L1'],['reg','寄存器']];
+  var LOC = { cpu: 'CPU 内存', hbm: 'GPU 显存', cache: 'L2/L1', reg: '寄存器', ct: '编译期' };
+  var STAGES = [['cpu','CPU 内存'],['hbm','显存'],['cache','L2/L1'],['reg','寄存器']];
 
   function s(pid) { return pid * B; }
   function offsPrev(pid) {
@@ -175,13 +225,13 @@ li { margin: 6px 0; }
   function loadPrev(pid, name) {
     var a = s(pid);
     var t = '[' + name + '[' + a.toLocaleString('en-US') + '], ' + name + '[' + (a+1).toLocaleString('en-US') + '], …, ' + name + '[' + (a+1023).toLocaleString('en-US') + ']]\n（具体数值是显存里的随机 float32）';
-    if (pid === 24414) t += '\nmask=False 的 960 个 lane 不读显存，值为未定义';
+    if (pid === 24414) t += '\nmask=False 的 960 个位置 不读显存，值为未定义';
     return t;
   }
   function storePrev(pid) {
     var a = s(pid);
     var t = 'C[' + a.toLocaleString('en-US') + ' .. ' + (a+1023).toLocaleString('en-US') + '] ← A[…] + B[…]';
-    t += pid === 24414 ? '\n只有前 64 个 lane 真正写入 HBM，其余被谓词拦截' : '\n1024 个 float 全部写入 HBM';
+    t += pid === 24414 ? '\n只有前 64 个位置 真正写入显存，其余被谓词拦截' : '\n1024 个 float 全部写入显存';
     return t;
   }
 
@@ -207,8 +257,8 @@ li { margin: 6px 0; }
       dist: '编译产物（机器码）驻留显存/驱动', desc: '把下面的函数标记为 GPU kernel。真正的编译发生在第一次 launch 时，按 constexpr 组合缓存。' } },
     { n: 7, html: '<span class="kw">def</span> <span class="fn">vector_add_kernel</span>(a, b, c, n_elements, BLOCK_SIZE: tl.constexpr):', info: {
       title: 'kernel 签名：参数都放在哪？', loc: ['hbm', 'reg', 'ct'], shape: '3×ptr64 + 标量 + constexpr', dtype: 'ptr / int32 / 常量', scope: '每 program',
-      val: function(){ return 'a, b, c  = 64-bit 指针 → 指向 HBM 中 A/B/C 的首地址\nn_elements = 25,000,000（int32 标量）\nBLOCK_SIZE = 1024（constexpr，直接编进指令，不占参数）'; },
-      dist: '指针/标量经 kernel 参数空间（constant bank）读入寄存器', desc: '张量数据本体在 HBM（各 ~95.4 MB），kernel 收到的只是地址。<code>tl.constexpr</code> 参数是编译期常量，会被常量折叠。' } },
+      val: function(){ return 'a, b, c  = 64-bit 指针 → 指向显存中 A/B/C 的首地址\nn_elements = 25,000,000（int32 标量）\nBLOCK_SIZE = 1024（constexpr，直接编进指令，不占参数）'; },
+      dist: '指针/标量经 kernel 参数空间（constant bank）读入寄存器', desc: '张量数据本体在显存（各 ~95.4 MiB），kernel 收到的只是地址。<code>tl.constexpr</code> 参数是编译期常量，会被常量折叠。' } },
     { n: 8, html: '    pid = tl.program_id(axis=<span class="num">0</span>)', info: {
       title: 'pid = tl.program_id(axis=0)', loc: ['reg'], shape: '标量（每 program 1 个）', dtype: 'int32', scope: 'per-program',
       val: function(pid){ return String(pid) + '   （取值范围 0 ~ 24414）'; },
@@ -216,7 +266,7 @@ li { margin: 6px 0; }
     { n: 9, html: '    offs = pid * BLOCK_SIZE + tl.arange(<span class="num">0</span>, BLOCK_SIZE)', info: {
       title: 'offs = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)', loc: ['reg'], shape: '[1024] 向量', dtype: 'int32', scope: 'per-program',
       val: offsPrev,
-      dist: '摊到 128 个线程：每线程 8 个 int32，占 8 个寄存器', desc: '核心行：<code>tl.arange</code> 是编译期模板 [0..1023]，加上标量 pid×1024 广播成整段全局下标。Triton 的一个变量 = 一整块数据，不是单个线程的单个值。' } },
+      dist: '摊到 128 个线程：平均每线程 8 个逻辑下标，地址计算可以合并', desc: '核心行：<code>tl.arange</code> 是编译期模板 [0..1023]，加上标量 pid×1024 广播成整段全局下标。Triton 的一个变量 = 一整块数据，不是单个线程的单个值。' } },
     { n: 10, html: '    <span class="comment"># 提示编译器：offs 连续且按 BLOCK_SIZE 对齐，利于生成 128-bit 向量化访存</span>', info: {
       title: '（注释行）', loc: ['ct'], shape: '—', dtype: '—', scope: '—',
       val: function(){ return '注释不产生任何数据或指令'; },
@@ -224,26 +274,26 @@ li { margin: 6px 0; }
     { n: 11, html: '    offs = tl.max_contiguous(tl.multiple_of(offs, BLOCK_SIZE), BLOCK_SIZE)', info: {
       title: 'tl.multiple_of / tl.max_contiguous（编译器提示）', loc: ['ct'], shape: '[1024]（原样不动）', dtype: 'int32 + IR 属性', scope: '编译期',
       val: function(pid){ return '数值完全不变：\n' + offsPrev(pid) + '\n变化的是 IR 上的两条元数据：起点 % 1024 == 0、连续长度 1024'; },
-      dist: '不生成指令、不占寄存器', desc: '给编译器递证据："下标连续且对齐"。有了它编译器才敢合并成 128-bit 的 <code>ld.global.v4.f32</code>。删掉结果照样对，只是可能变慢。' } },
+      dist: '不生成指令、不占寄存器', desc: '给编译器递证据："下标连续且对齐"。编译器可能据此使用 128-bit 的 <code>ld.global.v4.f32</code>。删掉结果照样对，只是可能变慢。' } },
     { n: 12, html: '    mask = offs &lt; n_elements', info: {
       title: 'mask = offs < n_elements', loc: ['reg'], shape: '[1024] 向量', dtype: 'bool（谓词）', scope: 'per-program',
       val: maskPrev,
-      dist: 'ISETP 比较指令 → 谓词寄存器，每线程 8 个谓词位', desc: '逐 lane 判断越界。mask=False 的位置 load 不读、store 不写——这一行替代了 CUDA 里的尾部标量循环。' } },
+      dist: '比较结果通常用谓词表示，连续元素可能共用谓词', desc: '逐元素判断越界。mask=False 的位置 load 不读、store 不写——这一行替代了 CUDA 里的尾部标量循环。' } },
     { n: 13, html: '    x = tl.load(a + offs, mask=mask)', info: {
       title: 'x = tl.load(a + offs, mask=mask)', loc: ['hbm', 'cache', 'reg'], shape: 'a+offs: [1024]×ptr64 → x: [1024]', dtype: 'ptr64 → float32', scope: 'per-program',
-      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：HBM → L2 →（L1）→ 寄存器' },
-      val: function(pid){ return 'a + offs（寄存器里的 1024 个指针）：\n[&A[' + s(pid).toLocaleString('en-US') + '], &A[' + (s(pid)+1).toLocaleString('en-US') + '], …]\n\nx（加载后，寄存器里的 1024 个 float）：\n' + loadPrev(pid, 'A'); },
-      dist: '每线程 2 条 ld.global.v4.f32（128-bit 宽加载），共 8 个 float 入 8 个寄存器', desc: '指针算术在寄存器里完成；真正的数据从 HBM 经 L2 搬进寄存器。这就是带宽账里"读 A"的 100 MB。' } },
+      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：显存 → L2 →（L1）→ 寄存器' },
+      val: function(pid){ return 'a + offs（逻辑上的 1024 个地址）：\n[&A[' + s(pid).toLocaleString('en-US') + '], &A[' + (s(pid)+1).toLocaleString('en-US') + '], …]\n\nx（加载后，寄存器里的 1024 个 float）：\n' + loadPrev(pid, 'A'); },
+      dist: '若采用四元素向量化，每线程平均 2 条 ld.global.v4.f32（128-bit 宽加载），共 8 个 float 入 8 个寄存器', desc: '指针算术在寄存器里完成；真正的数据从显存经 L2 搬进寄存器。这就是带宽账里"读 A"的 100 MB。' } },
     { n: 14, html: '    y = tl.load(b + offs, mask=mask)', info: {
       title: 'y = tl.load(b + offs, mask=mask)', loc: ['hbm', 'cache', 'reg'], shape: 'b+offs: [1024]×ptr64 → y: [1024]', dtype: 'ptr64 → float32', scope: 'per-program',
-      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：HBM → L2 →（L1）→ 寄存器' },
+      path: { on: ['hbm', 'cache', 'reg'], dir: '→', label: 'load：显存 → L2 →（L1）→ 寄存器' },
       val: function(pid){ return loadPrev(pid, 'B'); },
-      dist: '每线程 2 条 ld.global.v4.f32，8 个 float 入另外 8 个寄存器', desc: '与上一行完全对称，"读 B"的 100 MB。此时 x、y 各占每线程 8 个寄存器，等待相加。' } },
+      dist: '若采用四元素向量化，每线程平均 2 条 ld.global.v4.f32，8 个 float 入另外 8 个寄存器', desc: '与上一行完全对称，"读 B"的 100 MB。x、y 随后参与加法。' } },
     { n: 15, html: '    tl.store(c + offs, x + y, mask=mask)', info: {
       title: 'tl.store(c + offs, x + y, mask=mask)', loc: ['reg', 'cache', 'hbm'], shape: 'x+y: [1024] → C 的一段', dtype: 'float32', scope: 'per-program',
-      path: { on: ['reg', 'cache', 'hbm'], dir: '←', label: 'store：寄存器 → L2 → HBM' },
+      path: { on: ['reg', 'cache', 'hbm'], dir: '←', label: 'store：寄存器 → L2 → 显存' },
       val: storePrev,
-      dist: 'FADD 在寄存器里逐元素相加 → 每线程 2 条 st.global.v4.f32 写回', desc: '加法本身（FADD）几乎免费；贵的是把 100 MB 结果写回 HBM。谓词保证尾块只写有效的 64 个。' } },
+      dist: 'FADD 在寄存器里逐元素相加 → 向量化时可用 st.global.v4.f32 写回', desc: '加法本身（FADD）几乎免费；贵的是把 100 MB 结果写回 显存。谓词保证尾块只写有效的 64 个。' } },
     { n: 16, html: '', info: null },
     { n: 17, html: '', info: null },
     { n: 18, html: '<span class="comment"># a, b, c are tensors on the GPU</span>', info: {
@@ -252,9 +302,9 @@ li { margin: 6px 0; }
       dist: '—', desc: '提醒：solve 收到的张量数据已经在显存里，不需要（也不应该）再做 H2D 拷贝。' } },
     { n: 19, html: '<span class="kw">def</span> <span class="fn">solve</span>(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, N: int):', info: {
       title: 'solve 签名：Tensor 对象 vs 张量数据', loc: ['cpu', 'hbm'], shape: 'a/b/c: (25000000,) · N: 标量', dtype: 'float32 / int', scope: 'host',
-      path: { on: ['cpu', 'hbm'], dir: '→', label: 'Tensor 元数据在 CPU，data_ptr 指向 HBM' },
-      val: function(){ return 'a（CPU 里的 Python 对象）:\n  shape=(25000000,), dtype=float32, device=cuda:0\n  data_ptr() → HBM 地址，数据本体 ~95.4 MB 在显存\nN = 25,000,000（CPU 上的 Python int）'; },
-      dist: 'Tensor 壳在 CPU 内存，数据在 HBM', desc: '<code>torch.Tensor</code> 是"CPU 上的元数据 + 指向显存的指针"。kernel launch 时只把 data_ptr 传过去。' } },
+      path: { on: ['cpu', 'hbm'], dir: '→', label: 'Tensor 元数据在 CPU，data_ptr 指向 显存' },
+      val: function(){ return 'a（CPU 里的 Python 对象）:\n  shape=(25000000,), dtype=float32, device=cuda:0\n  data_ptr() → 显存地址，数据本体 ~95.4 MiB 在显存\nN = 25,000,000（CPU 上的 Python int）'; },
+      dist: 'Tensor 壳在 CPU 内存，数据在显存', desc: '<code>torch.Tensor</code> 是"CPU 上的元数据 + 指向显存的指针"。kernel launch 时只把 data_ptr 传过去。' } },
     { n: 20, html: '    BLOCK_SIZE = <span class="num">1024</span>', info: {
       title: 'BLOCK_SIZE = 1024', loc: ['cpu', 'ct'], shape: '标量', dtype: 'int', scope: 'host → 编译期',
       val: function(){ return '1024（CPU 上的 Python int，作为 constexpr 传入后编进指令）'; },
@@ -280,6 +330,9 @@ li { margin: 6px 0; }
     div.innerHTML = '<span class="vx-ln">' + l.n + '</span><span>' + (l.html || ' ') + '</span>';
     if (l.info) {
       div.setAttribute('data-i', i);
+      div.tabIndex = 0;
+      div.setAttribute('role','button');
+      div.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();div.click();}});
       div.addEventListener('click', function () { curIdx = i; render(); });
     }
     codeEl.appendChild(div);
@@ -338,14 +391,14 @@ li { margin: 6px 0; }
 
 <h3>4.4 offs —— 向量（1024 个 int），整段代码的核心</h3>
 <p><code>offs = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)</code>：当前 program 负责的<strong>全局下标</strong>。</p>
-<table>
+<div class="scroll"><table>
 <tr><th>pid</th><th>offs 取值</th></tr>
 <tr><td>0</td><td>[0, 1, ..., 1023]</td></tr>
 <tr><td>1</td><td>[1024, 1025, ..., 2047]</td></tr>
 <tr><td>2</td><td>[2048, ..., 3071]</td></tr>
 <tr><td>...</td><td>...</td></tr>
 <tr><td>24414（最后一个）</td><td>[24,999,936, ..., 25,000,959] ← 注意尾部越界了</td></tr>
-</table>
+</table></div>
 <div class="note"><strong>关键点：</strong>Triton 里一个变量可以代表一整块数据。<code>offs</code> 不是 1 个数，而是 1024 个数的向量，后面的加载/加法/存储都是对这 1024 个元素"整块"操作的——块内怎么分给线程由编译器决定，你不用写 <code>threadIdx</code>。</div>
 
 <h3>4.5 tl.multiple_of / tl.max_contiguous —— 不改变任何取值！</h3>
@@ -354,29 +407,29 @@ li { margin: 6px 0; }
 <li><code>tl.multiple_of(offs, 1024)</code>：告诉编译器"这组下标的起点是 1024 的倍数"（确实如此：起点 = pid × 1024）</li>
 <li><code>tl.max_contiguous(offs, 1024)</code>：告诉编译器"这 1024 个下标是连续的"</li>
 </ul>
-<p>有了这两条证据，编译器才敢把 1024 次 4 字节访存合并成 128-bit 的 <code>ld.global.v4.f32</code>（对应 CUDA 手写 <code>float4</code> 那招）。<strong>删掉这两行结果照样对，只是可能变慢。</strong></p>
+<p>编译器可以利用这些信息做向量化，也可能从原公式自行推导。<strong>删去提示不会改变这里的计算结果。</strong> 是否生成宽访存还取决于指针对齐和线程布局。</p>
 
 <h3>4.6 mask —— 向量（1024 个 bool）</h3>
 <p><code>mask = offs &lt; n_elements</code>：逐个下标判断是否越界。因为 <code>25,000,000 = 24414 × 1024 + 64</code>，最后一块只有 64 个有效元素：</p>
-<table>
+<div class="scroll"><table>
 <tr><th>pid</th><th>mask 取值</th></tr>
 <tr><td>0 ~ 24413</td><td>全部 True（整块 1024 个都有效）</td></tr>
 <tr><td>24414</td><td>前 64 个 True，后 960 个 False</td></tr>
-</table>
+</table></div>
 <p><code>mask=False</code> 的位置 load 不读、store 不写，不会越界访问——这就是 Triton 替代 CUDA 里"尾部标量循环"的写法。</p>
 
 <h3>4.7 a + offs、x、y、x + y、tl.store</h3>
 <ul>
 <li><code>a + offs</code>：指针算术，基址加 1024 个偏移，得到 1024 个指向 <code>a[offs[i]]</code> 的指针（向量）</li>
-<li><code>x = tl.load(a + offs, mask=mask)</code>：x[i] = A[offs[i]]，mask 为 False 的位置是未定义值（默认 0）；y 同理</li>
+<li><code>x = tl.load(a + offs, mask=mask)</code>：x[i] = A[offs[i]]，mask 为 False 的位置是未定义值，若要补零需显式指定 <code>other=0.0</code>；y 同理</li>
 <li><code>x + y</code>：逐元素加出 1024 个 float</li>
 <li><code>tl.store(c + offs, x + y, mask=mask)</code>：写回 C[offs[i]]，同样只写 mask 为 True 的位置</li>
 </ul>
 
 <h3>4.8 具体到硬件</h3>
-<p><code>num_warps=4</code> → 每个 program 128 个线程，1024 个元素摊下来<strong>每线程 8 个 float</strong>，编译器正好排成 2 条 float4 宽加载 + 2 条宽存储。</p>
+<p><code>num_warps=4</code> → 每个 program 128 个线程，1024 个元素摊下来<strong>每线程 8 个 float</strong>，这是平均分工。若每条指令搬 4 个 float，每个输入平均需要两次宽加载，输出需要两次宽存储。具体指令和寄存器用量以编译结果为准。</p>
 
-<h2>5. 与手写 CUDA float4 对照</h2>
+<h2 id="s5"><small>05</small>与手写 CUDA float4 对照</h2>
 <p>同一思路的 CUDA 版本长这样（向量化、边界、grid-stride 都要手写）：</p>
 <pre><code>__global__ <span class="kw">void</span> <span class="fn">vector_add</span>(<span class="kw">const float</span>* __restrict__ A,
                            <span class="kw">const float</span>* __restrict__ B,
@@ -400,36 +453,36 @@ li { margin: 6px 0; }
     }
 }</code></pre>
 
-<table>
+<div class="scroll"><table>
 <tr><th>CUDA 里手动做的事</th><th>Triton 里谁来做</th></tr>
 <tr><td><code>float4</code> 128-bit 向量化访存</td><td>编译器自动向量化；<code>tl.max_contiguous</code> + <code>tl.multiple_of</code> 提供对齐/连续性证据</td></tr>
 <tr><td>边界判断、尾部标量循环</td><td><code>mask = offs &lt; n_elements</code> 一行搞定</td></tr>
 <tr><td><code>blockIdx * blockDim + threadIdx</code> 算单个线程的单个下标</td><td><code>pid * BLOCK_SIZE + tl.arange(...)</code> 一次算出一整段下标向量，线程级切分由编译器代劳</td></tr>
 <tr><td><code>&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;</code></td><td><code>grid = (cdiv(N, BLOCK_SIZE),)</code></td></tr>
-<tr><td><code>__restrict__</code> 提示无别名</td><td>Triton 指针参数默认无别名假设</td></tr>
-</table>
+<tr><td><code>__restrict__</code> 提示无别名</td><td>这段代码使用独立的输入和输出缓冲区</td></tr>
+</table></div>
 
-<blockquote><p>一句话总结：CUDA 版是"一个线程算一个下标"，Triton 版是"一个 program 算一整段下标向量"，向量化、边界谓词、线程切分全部下沉给编译器。生成的 SASS 与手写 float4 基本同级。</p></blockquote>
+<blockquote><p>一句话总结：CUDA 版是"一个线程算一个下标"，Triton 版是"一个 program 算一整段下标向量"，向量化、边界谓词、线程切分全部下沉给编译器。可通过反汇编对比两者的访存指令。</p></blockquote>
 
-<h2>6. 可调空间与验证</h2>
+<h2 id="s6"><small>06</small>可调空间与验证</h2>
 <ul>
 <li>可调参数就两个：<code>BLOCK_SIZE</code>（1024 → 2048/4096）和 <code>num_warps</code>（4 → 8）。每个 program 干的活多一点、program 数少一点，通常还能再快一点点</li>
 <li>想确认生成了向量化访存：点编辑器上方的 <strong>Assembly</strong>，看 PTX 里有没有 <code>ld.global.v4.f32</code> / <code>st.global.v4.f32</code></li>
 </ul>
 
-<h2>7. 排行榜参考（T4 · Triton，2026-12-28）</h2>
-<table>
+<h2 id="s7"><small>07</small>排行榜参考（T4 · Triton，2026-12-28）</h2>
+<div class="scroll"><table>
 <tr><th>名次</th><th>用户</th><th>Runtime</th><th>折算带宽</th></tr>
 <tr><td>1</td><td>ElectricOracle266</td><td>1.1820 ms</td><td>≈ 254 GB/s</td></tr>
 <tr><td>2</td><td>will</td><td>1.1860 ms</td><td>≈ 253 GB/s</td></tr>
 <tr><td>3</td><td>MagneticInventor149</td><td>1.1888 ms</td><td>≈ 252 GB/s</td></tr>
-</table>
-<p>理论下限 ~0.94 ms（300 MB ÷ 320 GB/s），榜首 1.182 ms 约达到标称带宽的 <strong>79%</strong>——考虑到 kernel launch 开销和 DRAM 实际效率，这基本就是"贴着带宽跑"的水平。前三名差距不到 0.7%，说明大家的 kernel 本质相同，剩下的全是 launch 配置和测量噪声。</p>
+</table></div>
+<p>理论下限 ~0.94 ms（300 MB ÷ 320 GB/s），榜首 1.182 ms 约达到标称带宽的 <strong>79%</strong>——考虑到 kernel launch 开销和 DRAM 实际效率，这基本就是"贴着带宽跑"的水平。前三名差距不到 0.7%，仅凭耗时无法判断具体实现。</p>
 
-<h2>8. 小结</h2>
+<h2 id="s8"><small>08</small>小结</h2>
 <ol>
 <li>带宽受限题的优化只有一件事：<strong>把访存做宽、把带宽吃满</strong></li>
-<li>Triton 用"块向量 + mask"取代了 CUDA 的"线程下标 + 边界循环"，代码量减半，性能同级</li>
+<li>Triton 用"块向量 + mask"取代了 CUDA 的"线程下标 + 边界循环"，具体性能取决于生成的指令和启动配置</li>
 <li><code>tl.multiple_of</code> / <code>tl.max_contiguous</code> 不改数值，只给编译器递证据，是向量化访存的关键提示</li>
 <li>判断写法是否到位，看 PTX 里的 <code>ld.global.v4.f32</code>，别猜</li>
 </ol>
@@ -440,5 +493,6 @@ li { margin: 6px 0; }
 本文为 LeetGPU 刷题记录系列，运行环境 Triton 3.6.0 / NVIDIA Tesla T4。
 </div>
 
+</main>
 </body>
 </html>
