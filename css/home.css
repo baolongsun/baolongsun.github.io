@@ -1,0 +1,74 @@
+/* Home cover, adapted from the original Fluid homepage. */
+.home{--nav-height:66px}
+.home .site-head{
+  position:fixed;inset:0 0 auto;z-index:10;margin:0;
+  padding:0 max(5vw,(100vw - 1110px)/2);
+  min-height:var(--nav-height);gap:18px;
+  background:linear-gradient(#1b0c041c,transparent);
+  box-shadow:0 2px 8px #0002;
+  transition:background-color .25s,box-shadow .25s;
+  text-shadow:0 1px 5px #34160166
+}
+.home .site-head .identity,.home .site-head nav a,.home .site-head nav a[aria-current],.home .site-actions button{
+  color:white;letter-spacing:normal;text-decoration:none
+}
+.home .site-head .identity{font:700 20px/1.4 -apple-system,"Segoe UI",sans-serif;white-space:nowrap}
+.home .site-head nav{margin-left:auto;display:flex;align-items:center;gap:20px}
+.home .site-head nav a{font-size:14px;display:inline-flex;align-items:center;gap:5px}
+.home .site-head nav svg{width:15px;height:15px}
+.home .site-actions{margin:0;gap:0}
+.home .site-actions button{width:36px;height:38px;padding:0;background:none;border:0;text-shadow:inherit}
+.home .site-actions svg{width:17px}
+.home .site-head nav a:hover,.home .site-actions button:hover,.home .site-head .identity:hover{color:#ffe3a9}
+.home .site-head.solid,.home .site-head.open{background:#263747f5;box-shadow:0 2px 12px #0003;backdrop-filter:blur(14px)}
+.home .site-head #menuToggle{display:none}
+.home-cover{
+  height:100vh;height:100svh;position:relative;overflow:hidden;isolation:isolate;
+  display:grid;place-items:center;background:#74341b
+}
+.home-cover img,.home-cover::after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;z-index:-2}
+.home-cover::after{content:"";background:rgb(0 0 0 / 30%);z-index:-1}
+.home .home-cover h1{
+  font:500 clamp(22px,2.45vw,32px)/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:#fff;text-shadow:0 1px 8px #31140077;letter-spacing:.025em;
+  text-align:center;white-space:nowrap
+}
+.typing-cursor{margin-left:3px;animation:blink 1s steps(1) infinite}
+.home .scroll-down{
+  display:grid;place-items:center;position:absolute;bottom:0;width:90px;height:94px;
+  color:#fff;filter:drop-shadow(0 2px 6px #38170588)
+}
+.scroll-down svg{animation:down 1.55s infinite ease-in-out}
+.home .scroll-down:hover{color:#fff}
+.home #board{scroll-margin-top:var(--nav-height);outline:none}
+.home .rail{top:calc(var(--nav-height) + 20px);max-height:calc(100vh - var(--nav-height) - 46px)}
+@keyframes down{0%,100%{transform:translateY(-3px)}50%{transform:translateY(6px)}}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:no-preference){
+  html:has(body.home){scroll-behavior:smooth}
+}
+@media(prefers-reduced-motion:reduce){
+  .typing-cursor,.scroll-down svg{animation:none}
+  .home .site-head{transition:none}
+}
+@media(max-aspect-ratio:1/1){
+  .home-cover{height:min(100vh,90vw);height:min(100svh,90vw)}
+  .home-cover img{object-position:55% center}
+}
+@media(max-width:960px){.home .rail{top:0;max-height:none}}
+@media(max-width:820px){
+  .home{--nav-height:56px}
+  .home .site-head{padding:0 4vw;gap:0;flex-wrap:wrap;justify-content:space-between}
+  .home .site-head .identity{font-size:18px}
+  .home .site-head nav{flex-basis:100%;order:3;justify-content:space-between;padding:0 0 12px;gap:6px}
+  .home .site-head nav svg{display:none}
+  .home .site-actions{margin-left:auto}
+  .home .site-head #menuToggle{display:flex}
+  .home #menuToggle svg{width:20px}
+  .home .site-head.ready nav{display:none}
+  .home .site-head.open nav{display:flex}
+  .home .site-head.open .site-actions{height:var(--nav-height)}
+  .home .scroll-down{height:64px}
+  .home-cover{height:100vh;height:min(100svh,max(265px,76vw))}
+  .home .home-cover h1{font-size:clamp(18px,5vw,24px)}
+}

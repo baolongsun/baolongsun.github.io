@@ -143,9 +143,41 @@ def count(title,n):
     return f'<h2 class="section-title">{e(title)}<small>{n} 篇</small></h2>'
 def split(side,content):
     return f'<div class="index-layout">{side}<div class="index-body">{content}</div></div>'
+def homepage():
+    # Restore the original Fluid cover while keeping the common article index.
+    icons={
+        '首页':'M2 10 12 2l10 8v12h-7v-8H9v8H2z',
+        '归档':'M2 3h20v5H2zm2 7h16v11H4zm5 2v2h6v-2z',
+        '分类':'M2 4h8l2 3h10v13H2z',
+        '标签':'M2 3h10l10 10-9 9L2 11zm4 3v3h3V6z',
+        '关于':'M12 2a5 5 0 1 1 0 10 5 5 0 1 1 0-10M3 22v-2a7 7 0 0 1 7-6h4a7 7 0 0 1 7 6v2z',
+    }
+    nav=header('/')
+    nav=re.sub(r'(<a href="/" class="identity">).*?</a>',r"\1Baolong's Blog</a>",nav,count=1)
+    for title,shape in icons.items():
+        icon=f'<svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="{shape}"/></svg>'
+        nav=nav.replace('>'+title+'</a>','>'+icon+title+'</a>',1)
+    nav=nav.replace('id="findOpen"', 'id="findOpen" aria-label="搜索文章" title="搜索文章 ( / )"')
+    nav=nav.replace('搜索<kbd>/</kbd>','')
+    nav=nav.replace('<nav aria-label="站点导航">','<nav id="homeMenu" aria-label="站点导航">')
+    nav=nav.replace('</div>\n</header>','''<button id="menuToggle" aria-expanded="false" aria-controls="homeMenu" aria-label="切换导航菜单"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 5h20M2 12h20M2 19h20"/></svg></button></div>
+</header>''')
+    doc=head('/',"Baolong's Blog",'Baolong Sun 的个人博客，记录 GPU 编程、AI Infra、概率统计与视觉学习。')
+    doc=doc.replace('</head>','''<link rel="preload" as="image" href="/img/default.jpg">
+<link rel="stylesheet" href="/css/home.css">
+<script defer src="/js/home.js"></script>
+</head>''')
+    cover='''<div class="home-cover" id="banner">
+<img src="/img/default.jpg" width="1920" height="1080" alt="" fetchpriority="high">
+<h1><span id="subtitle">你是我唯一想要的了解</span><span class="typing-cursor" aria-hidden="true">_</span></h1>
+<a class="scroll-down" href="#board" aria-label="向下浏览文章"><svg width="34" height="34" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 32 32" aria-hidden="true"><path d="m6 11 10 10 10-10"/></svg></a>
+</div>'''
+    listing=split(rail('/'),count('最新文章',len(POSTS))+entries(POSTS))
+    write('/',doc+'<body id="top" class="notebook home">'+nav+cover+
+          '<main class="surface" id="board" tabindex="-1">'+listing+'</main>'+footer()+'</body></html>\n')
+
 def topics():
-    root=intro('Baolong 的技术笔记','记录 GPU 算子、推理系统和概率统计，也整理视觉与 Python 学习笔记。','BAOLONG SUN　/　技术博客',True)
-    page('/','技术笔记','Baolong 的技术博客',root+split(rail('/'),count('最新文章',len(POSTS))+entries(POSTS)),'/')
+    homepage()
     sections=''
     for name in CATS:
         if name not in groups:continue
