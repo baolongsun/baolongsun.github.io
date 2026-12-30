@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Triton 常用指令入门：写出第一个 kernel · Baolong</title>
+<meta name="author" content="Baolong Sun"><meta name="description" content="用 13 个数写一个乘二加一的算子。切换 program，逐格跟踪 program_id、arange、mask、load 和 store，再把一维下标扩展到矩阵分块。">
+<link rel="canonical" href="https://baolongsun.github.io/ai-infra/triton-basics.html">
+<link rel="stylesheet" href="/css/notebook.css">
+<script defer src="/js/catalog.js"></script>
+<script defer src="/js/notebook.js"></script>
+</head><body id="top" class="notebook article"><header class="site-head">
+<a href="/" class="identity"><svg viewBox="0 0 30 27" aria-hidden="true" fill="currentColor"><path d="M0 6 14 0l14 6-14 6z"/><path d="m0 13 4-2 10 4 10-4 4 2-14 6z" opacity=".7"/><path d="m0 20 4-2 10 4 10-4 4 2-14 6z" opacity=".42"/></svg>Baolong</a>
+<nav aria-label="站点导航"><a href="/">首页</a><a href="/categories/">分类</a><a href="/archives/">归档</a><a href="/tags/">标签</a><a href="/about/">关于</a></nav><div class="site-actions"><button id="findOpen" aria-haspopup="dialog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>搜索<kbd>/</kbd></button><button id="siteTheme" aria-label="切换深浅主题">☼</button></div>
+</header>
+<dialog id="finder" aria-label="站内搜索"><form method="dialog"><label for="query">搜索文章</label><button value="close" aria-label="关闭搜索">×</button></form>
+<input type="search" id="query" placeholder="搜索标题、分类、标签或正文" autocomplete="off">
+<nav id="suggested" aria-label="匹配的分类与标签"></nav><div id="hits" aria-live="polite"></div><div id="matches"></div></dialog>
+<main class="surface"><div class="post-head"><div class="entry-meta"><a class="cat-link" href="/categories/ai-infra/">AI Infra</a><a class="taglink" href="/tags/Triton/">#Triton</a></div>
+<h1>Triton 常用指令入门：写出第一个 kernel</h1><p>用 13 个数写一个乘二加一的算子。切换 program，逐格跟踪 program_id、arange、mask、load 和 store，再把一维下标扩展到矩阵分块。</p><div class="byline"><time>2026-12-30</time>　Baolong Sun</div></div><div class="index-layout"><aside class="rail post-toc"><h2>本篇目录</h2><nav><a class="" href="#problem">第一题，给每个数乘二再加一</a><a class="" href="#setup">先分清终端、Python 和 kernel</a><a class="" href="#code">完整脚本与结果校验</a><a class="" href="#launch">从调用处读懂启动参数</a><a class="" href="#mask">逐行拆开读写指令</a><a class="" href="#reduce">从一个块得到一个数</a><a class="" href="#matrix">把一维下标扩展到二维</a><a class="" href="#practice">下一步，自己改成向量加法</a><a href="#top">↑ 回到顶部</a></nav></aside>
+<article class="prose">
+<!--POST-START-->
+<h2 id="problem">第一题，给每个数乘二再加一</h2>
+<p>输入是从 0 到 12 的 13 个数，输出应该是从 1 到 25 的 13 个奇数。在 PyTorch 里，一行 <code>y = 2 * x + 1</code> 就能写完。换成 Triton，我们还要回答两个问题。每个 program 负责哪些下标？最后一块没填满时，剩下的位置怎么办？</p>
+<p>先规定每个 program 管 8 个位置。第一个处理下标 0 到 7，第二个从 8 开始。算到下标 12，数组就结束了，可这一块还有 3 个空位。下面先把这 3 个位置放大看。</p>
+<figure class="primer" id="walk">
+<div class="pr-controls">
+<label>元素数 N <select id="length"><option>5</option><option selected>13</option><option>16</option><option>17</option></select></label>
+<label>当前块 <select id="program"></select></label>
+</div>
+<div class="pr-formula" id="offsets"></div>
+<div id="walk-grid" role="table" aria-label="按逻辑下标对照掩码、读取、计算与写回"></div>
+<figcaption>蓝色表示实际读取，绿色表示写回，斜线表示跳过。每行是一个逻辑位置，和硬件线程没有固定的一一对应关系。</figcaption>
+<div class="pr-result" id="writes" role="status"></div>
+<noscript>默认尾块写入 17、19、21、23、25。启用 JavaScript 可切换数组长度和 program。</noscript>
+</figure>
+<p>看下标 13 这一行。<code>mask</code> 为假，加载时用 0 占位，算式仍然得到 1。写回时再用一次掩码，这个 1 就不会写到数组外面。切换到 N = 16，第二块正好填满。再多加一个数，N = 17，就要多启动一个 program。</p>
+<h2 id="setup">先分清终端、Python 和 kernel</h2>
+<p>这里用的是编写 GPU 算子的 Triton 编译器。终端用来检查环境和运行脚本，Python 负责准备张量和启动计算，<code>triton.language</code> 里的指令描述一个 program 的工作。下面以装有 NVIDIA 驱动和 CUDA 版 PyTorch 的 Linux 环境为例。</p>
+<pre><code>nvidia-smi
+python -m pip show torch triton
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"</code></pre>
+<p>最后一行应显示 PyTorch 版本和 <code>True</code>。若是 <code>False</code>，先确认当前 Python 环境能访问 GPU。如果只有 Triton 缺失，可按<a href="https://triton-lang.org/main/getting-started/installation.html">官方安装说明</a>在兼容环境中运行 <code>python -m pip install triton</code>。已有 PyTorch 配套版本时直接使用，避免随意升级。</p>
+<h2 id="code">完整脚本与结果校验</h2>
+<p>把下方代码保存为 <code>affine.py</code>，在同一环境中运行 <code>python affine.py</code>。示例只处理一维连续 FP32 张量。块大小取 8 是为了手算方便，实际调优时再试更大的块。</p>
+<pre><code>import torch
+import triton
+import triton.language as tl
+
+
+@triton.jit
+def affine_kernel(X, Y, n, BLOCK: tl.constexpr):
+    pid = tl.program_id(axis=0)
+    offs = pid * BLOCK + tl.arange(0, BLOCK)
+    valid = offs &lt; n
+    x = tl.load(X + offs, mask=valid, other=0.0)
+    y = 2.0 * x + 1.0
+    tl.store(Y + offs, y, mask=valid)
+
+
+def affine(x):
+    assert x.is_cuda and x.dtype == torch.float32
+    assert x.ndim == 1 and x.is_contiguous()
+    n = x.numel()
+    y = torch.empty_like(x)
+    if n == 0:
+        return y
+    block = 8
+    grid = (triton.cdiv(n, block),)
+    with torch.cuda.device(x.device):
+        affine_kernel[grid](x, y, n, BLOCK=block, num_warps=1)
+    return y
+
+
+if __name__ == "__main__":
+    for n in (0, 1, 5, 8, 13, 16, 17, 1025):
+        x = torch.arange(n, device="cuda", dtype=torch.float32)
+        y = affine(x)
+        torch.testing.assert_close(y, 2 * x + 1)
+        if n == 13:
+            print(y.int().tolist())
+    print("OK")</code></pre>
+<p>预期先打印 <code>[1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25]</code>，所有长度都通过校验后再打印 <code>OK</code>。多测几个长度很重要。只测 8 的整数倍，即使漏写掩码，看上去也可能完全正确。</p>
+<h2 id="launch">从调用处读懂启动参数</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>写法</th><th>作用</th><th>代入 N = 13</th></tr></thead>
+<tbody>
+<tr><td><code>@triton.jit</code></td><td>把函数标记为可即时编译的 kernel，首次遇到新配置可能要编译。</td><td>同一份函数描述两个 program 的工作。</td></tr>
+<tr><td><code>triton.cdiv(n, block)</code></td><td>向上取整的整数除法。</td><td>13 ÷ 8 向上取整得到 2。</td></tr>
+<tr><td><code>kernel[grid](...)</code></td><td>方括号指定网格，圆括号传入参数。</td><td><code>(2,)</code> 是一维元组，末尾逗号不能省。</td></tr>
+<tr><td><code>BLOCK: tl.constexpr</code></td><td>编译时确定的参数，可以用它指定块的形状。</td><td>块长 8，每次生成 8 个相对下标。</td></tr>
+<tr><td><code>num_warps</code></td><td>指定协作执行的 warp 数。</td><td>此处用 1 个 warp。它与块长是两个独立参数。</td></tr>
+</tbody></table></div>
+<p>Python 传入的是张量 <code>x</code> 和 <code>y</code>。进入 kernel 后，参数 <code>X</code> 和 <code>Y</code> 表示它们的数据指针。<code>X + 3</code> 指向第 4 个元素。对 FP32 来说，这相当于向后移动 12 字节，代码里无需再乘 4。</p>
+<h2 id="mask">逐行拆开读写指令</h2>
+<ol>
+<li><code>tl.program_id(0)</code> 取网格第 0 轴上的编号。第二个 program 得到 1。</li>
+<li><code>tl.arange(0, BLOCK)</code> 得到左闭右开的序列 0 到 7。加上起点 1 × 8，得到 8 到 15。这里用 2 的幂作为块长，实际数组长度可以是 13。</li>
+<li><code>offs &lt; n</code> 做逐元素比较，得到 5 个真、3 个假。用严格小于号，因为最后一个有效下标是 n − 1。</li>
+<li><a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html"><code>tl.load</code></a> 从有效地址读取数据。指定 <code>other=0.0</code> 后，屏蔽位置返回 0。省略 <code>other</code> 时，这些位置的值未定义。</li>
+<li><a href="https://triton-lang.org/main/python-api/generated/triton.language.store.html"><code>tl.store</code></a> 只写有效地址。屏蔽位置不发生写入，因此没有 <code>other</code> 参数。</li>
+</ol>
+<div class="worked"><b>能用 tl.where 来防止越界吗？</b><p><code>tl.where(valid, tl.load(X + offs), 0.0)</code> 有越界风险。<a href="https://triton-lang.org/main/python-api/generated/triton.language.where.html">tl.where 的两个分支都会求值</a>，选择结果时加载已经发生。把掩码直接传给 <code>tl.load</code>。拿到安全的值以后，才适合用 <code>tl.where(x &gt; 0, x, 0.0)</code> 做数值选择。</p></div>
+<h2 id="reduce">从一个块得到一个数</h2>
+<p>把任务改成“求每块输入的和”。加载后用 <code>tl.sum(x, axis=0)</code> 把 8 个数归约成一个标量，再用 <code>tl.store(Partial + pid, total)</code> 写入长度为 2 的中间数组。第一块得到 28，第二块得到 50。还要把这两个部分和相加，才得到整个输入的和 78。</p>
+<p>占位值取决于后面的运算。求和时补 0，求积时补 1。若对全是负数的浮点数组做 <code>tl.max</code>，补 0 会使尾块的最大值错误地变成 0，应在加载时使用 <code>other=-float("inf")</code>。求平均值时，分母也要用有效元素数。</p>
+<h2 id="matrix">把一维下标扩展到二维</h2>
+<p>设 A 按行连续存放，每行有 5 列。想拿第 1、2 行和第 2、3 列的交叉区域，下标从 0 开始。先算行起点 [5, 10]，再分别加上 [2, 3]，得到两行元素偏移 [7, 8] 和 [12, 13]。</p>
+<pre><code># 放在 kernel 内，假设 A 至少有 3 行、每行 5 列
+rows = 1 + tl.arange(0, 2)
+cols = 2 + tl.arange(0, 2)
+offs = rows[:, None] * 5 + cols[None, :]
+tile = tl.load(A + offs)</code></pre>
+<p><code>[:, None]</code> 把行号变成 2 × 1，<code>[None, :]</code> 把列号变成 1 × 2，两者相加会广播成 2 × 2。这是寻址演示。实际矩阵乘法还要给两个轴分别加边界判断，并选择硬件支持的乘法块形状。</p>
+<p>沿用本站<a href="matrix-multiplication-triton.html">矩阵乘法</a>里的记号，A 是 M × N，B 是 N × K。<code>tl.zeros((BM, BK), tl.float32)</code> 创建累加器，每轮用 <code>tl.dot</code> 将 BM × BN 和 BN × BK 的块相乘并累加。沿公共维 N 走完所有轮次后，再写回 BM × BK 的输出块。这里的 <code>num_stages</code> 控制循环软件流水线的阶段数，和循环总轮数是两回事。</p>
+<h2 id="practice">下一步，自己改成向量加法</h2>
+<p>给 kernel 再加一个输入指针，用同一组 <code>offs</code> 和 <code>valid</code> 读取第二个向量，把乘二加一改成逐元素相加。先用两个长度为 13 的向量测试，再把块长改成 1024，检查长度为 1023、1024 和 1025 的结果。最后对照<a href="vector-addition-triton.html">向量加法逐行演示</a>，看最后一块激活了多少个位置。</p>
+<p>查单条指令可以用 <a href="https://triton-lang.org/main/python-api/triton.language.html">Triton Language API</a>。想继续看完整算子，可以对照官方的<a href="https://triton-lang.org/main/getting-started/tutorials/01-vector-add.html">向量加法</a>和<a href="https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html">矩阵乘法</a>教程。还分不清 program 和线程时，先回到<a href="gpu-hardware-basics.html#sm">硬件篇的分工表</a>。</p>
+<script>
+(() => {
+  const root = document.getElementById('walk');
+  const get = id => root.querySelector('#' + id);
+  const length = get('length'), program = get('program'), block = 8;
+  function draw() {
+    const n = Number(length.value), pid = Number(program.value), first = pid * block;
+    const table = get('walk-grid');
+    table.replaceChildren();
+    function row(values, header, valid) {
+      const line = document.createElement('div');
+      line.setAttribute('role', 'row');
+      if (!valid) line.className = 'pr-inactive';
+      values.forEach((value, i) => {
+        const cell = document.createElement('span');
+        cell.setAttribute('role', header ? 'columnheader' : 'cell');
+        if (!header && valid && i === 2) cell.className = 'pr-read';
+        if (!header && valid && i === 4) cell.className = 'pr-write';
+        cell.textContent = value;
+        line.append(cell);
+      });
+      table.append(line);
+    }
+    row(['下标', 'mask', 'load', '2x + 1', 'store'], true, true);
+    for (let j = 0; j < block; j++) {
+      const index = first + j, valid = index < n, x = valid ? index : 0, y = 2 * x + 1;
+      row([index, valid ? '真' : '假', x, y, valid ? y : '跳过'], false, valid);
+    }
+    const count = Math.min(block, n - first);
+    get('offsets').textContent = 'offs = ' + pid + ' × 8 + [0 … 7]　·　grid = (' + Math.ceil(n / block) + ',)';
+    get('writes').textContent = '写入 y[' + first + ' … ' + (first + count - 1) + ']　·　有效 ' + count + ' 个　·　跳过 ' + (block - count) + ' 个';
+  }
+  function reset() {
+    program.replaceChildren();
+    for (let i = 0; i < Math.ceil(Number(length.value) / block); i++) {
+      program.add(new Option('pid = ' + i, i));
+    }
+    program.selectedIndex = program.length - 1;
+    draw();
+  }
+  length.addEventListener('change', reset);
+  program.addEventListener('change', draw);
+  reset();
+})();
+</script>
+<!--POST-END-->
+<nav class="related" aria-label="相关阅读"><span>Triton · 阅读顺序</span><a class="" href="/ai-infra/gpu-hardware-basics.html">01　GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？</a><span aria-current="page">02　Triton 常用指令入门：写出第一个 kernel</span><a class="" href="/ai-infra/vector-addition-triton.html">03　LeetGPU Vector Addition：用 Triton 实现向量加法</a><a class="" href="/ai-infra/matrix-multiplication-triton.html">04　LeetGPU Matrix Multiplication：用 Triton 实现分块矩阵乘法</a></nav></article></div></main><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer></body></html>

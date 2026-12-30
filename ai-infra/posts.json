@@ -1,5 +1,32 @@
 [
   {
+    "title": "GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？",
+    "url": "/ai-infra/gpu-hardware-basics.html",
+    "date": "2026-12-30",
+    "excerpt": "从 1024 个元素和 4 个 warp 说起，分清 SM、线程、寄存器和显存。切换访问步长，看一个 warp 读取 32 个数需要多少个内存段。",
+    "category": "AI Infra",
+    "tags": [
+      "AI Infra",
+      "Triton",
+      "GPU"
+    ],
+    "series": "Triton",
+    "series_order": 1
+  },
+  {
+    "title": "Triton 常用指令入门：写出第一个 kernel",
+    "url": "/ai-infra/triton-basics.html",
+    "date": "2026-12-30",
+    "excerpt": "用 13 个数写一个乘二加一的算子。切换 program，逐格跟踪 program_id、arange、mask、load 和 store，再把一维下标扩展到矩阵分块。",
+    "category": "AI Infra",
+    "tags": [
+      "AI Infra",
+      "Triton"
+    ],
+    "series": "Triton",
+    "series_order": 2
+  },
+  {
     "title": "vLLM-Ascend MoE 通算融合数据流分析",
     "url": "/ai-infra/moe-fusion-dataflow.html",
     "date": "2026-12-15",
@@ -37,7 +64,8 @@
       "Triton",
       "LeetGPU"
     ],
-    "series": "Triton"
+    "series": "Triton",
+    "series_order": 3
   },
   {
     "title": "LeetGPU Matrix Multiplication：用 Triton 实现分块矩阵乘法",
@@ -50,7 +78,8 @@
       "Triton",
       "LeetGPU"
     ],
-    "series": "Triton"
+    "series": "Triton",
+    "series_order": 4
   },
   {
     "title": "三大抽样分布",

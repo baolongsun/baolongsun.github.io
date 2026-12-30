@@ -176,6 +176,9 @@ def homepage():
     write('/',doc+'<body id="top" class="notebook home">'+nav+cover+
           '<main class="surface" id="board" tabindex="-1">'+listing+'</main>'+footer()+'</body></html>\n')
 
+def reading_order(posts):
+    return sorted(posts, key=lambda p: p.get('series_order', float('inf')))
+
 def topics():
     homepage()
     sections=''
@@ -194,7 +197,9 @@ def topics():
     page('/tags/','标签','按关键词查找文章',intro('全部标签','一篇文章可以带有多个标签。点击标签查看对应文章。',f'TAGS　/　{len(tags)} 个标签')+f'<nav class="tag-grid">{cloud}</nav>','/tags/')
     if len({tag(t).casefold() for t in tags})!=len(tags):raise ValueError('Tag paths collide')
     for name,posts in tags.items():
-        desc={'Triton':'从向量加法到分块矩阵乘法，逐行查看 GPU 上的数据与计算。','MoE':'专家路由、负载均衡与通算融合。'}.get(name,'按发布时间从新到旧排列。')
+        if name=='Triton':
+            posts=reading_order(posts)
+        desc={'Triton':'按学习顺序阅读。先了解 GPU 硬件和 Triton 常用指令，再动手做向量加法和分块矩阵乘法。','MoE':'专家路由、负载均衡与通算融合。'}.get(name,'按发布时间从新到旧排列。')
         page(tag(name),name,desc,intro('#'+name,desc,f'标签　/　{len(posts)} 篇')+split(rail(tag(name)),entries(posts)),'/tags/')
 def archives():
     pages={'/archives/':('文章归档',POSTS)}
@@ -226,6 +231,7 @@ def related(post):
     key=post.get('series')
     seq=[p for p in reversed(POSTS) if (p.get('series')==key if key else p['category']==post['category'])]
     rel=''
+    seq=reading_order(seq)
     if key=='MoE':
         seq.sort(key=lambda p:'fusion-dataflow' in p['url'])
     if len(seq)>1:

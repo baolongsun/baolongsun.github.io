@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？ · Baolong</title>
+<meta name="author" content="Baolong Sun"><meta name="description" content="从 1024 个元素和 4 个 warp 说起，分清 SM、线程、寄存器和显存。切换访问步长，看一个 warp 读取 32 个数需要多少个内存段。">
+<link rel="canonical" href="https://baolongsun.github.io/ai-infra/gpu-hardware-basics.html">
+<link rel="stylesheet" href="/css/notebook.css">
+<script defer src="/js/catalog.js"></script>
+<script defer src="/js/notebook.js"></script>
+</head><body id="top" class="notebook article"><header class="site-head">
+<a href="/" class="identity"><svg viewBox="0 0 30 27" aria-hidden="true" fill="currentColor"><path d="M0 6 14 0l14 6-14 6z"/><path d="m0 13 4-2 10 4 10-4 4 2-14 6z" opacity=".7"/><path d="m0 20 4-2 10 4 10-4 4 2-14 6z" opacity=".42"/></svg>Baolong</a>
+<nav aria-label="站点导航"><a href="/">首页</a><a href="/categories/">分类</a><a href="/archives/">归档</a><a href="/tags/">标签</a><a href="/about/">关于</a></nav><div class="site-actions"><button id="findOpen" aria-haspopup="dialog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>搜索<kbd>/</kbd></button><button id="siteTheme" aria-label="切换深浅主题">☼</button></div>
+</header>
+<dialog id="finder" aria-label="站内搜索"><form method="dialog"><label for="query">搜索文章</label><button value="close" aria-label="关闭搜索">×</button></form>
+<input type="search" id="query" placeholder="搜索标题、分类、标签或正文" autocomplete="off">
+<nav id="suggested" aria-label="匹配的分类与标签"></nav><div id="hits" aria-live="polite"></div><div id="matches"></div></dialog>
+<main class="surface"><div class="post-head"><div class="entry-meta"><a class="cat-link" href="/categories/ai-infra/">AI Infra</a><a class="taglink" href="/tags/Triton/">#Triton</a><a class="taglink" href="/tags/GPU/">#GPU</a></div>
+<h1>GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？</h1><p>从 1024 个元素和 4 个 warp 说起，分清 SM、线程、寄存器和显存。切换访问步长，看一个 warp 读取 32 个数需要多少个内存段。</p><div class="byline"><time>2026-12-30</time>　Baolong Sun</div></div><div class="index-layout"><aside class="rail post-toc"><h2>本篇目录</h2><nav><a class="" href="#launch">1024 个元素，为什么只用 128 个线程？</a><a class="" href="#sm">线程块在哪里执行？</a><a class="" href="#memory">从显存读进来，数据放在哪里？</a><a class="" href="#coalescing">动手试试合并访存</a><a class="" href="#bandwidth">向量加法看带宽，矩阵乘法看复用</a><a class="" href="#experiment">第一次调参，先固定数据量</a><a href="#top">↑ 回到顶部</a></nav></aside>
+<article class="prose">
+<!--POST-START-->
+<h2 id="launch">1024 个元素，为什么只用 128 个线程？</h2>
+<p>第一次读<a href="vector-addition-triton.html">向量加法</a>的启动代码，我会先把两个数字圈出来。<code>BLOCK_SIZE=1024</code> 决定一块数据有多大，<code>num_warps=4</code> 决定用多少组线程协作。它们的单位不同。</p>
+<pre><code>BLOCK_SIZE = 1024
+grid = (triton.cdiv(N, BLOCK_SIZE),)
+vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=4)</code></pre>
+<p>假设 N = 2500。CPU 上的 Python 代码算出 grid = (3,)，向 GPU 提交一次 kernel 启动请求。GPU 要完成三个 program 实例，分别负责一段输出。把数组在 1024 和 2048 两处切开，就能画出分工。</p>
+<figure class="primer" aria-label="三个 program 各负责 1024 个位置，最后一个只有 452 个有效元素">
+<div class="pr-grid">
+<div><strong>program 0</strong><span>0 – 1023</span><div class="pr-track"><i></i></div>1024 / 1024</div>
+<div><strong>program 1</strong><span>1024 – 2047</span><div class="pr-track"><i></i></div>1024 / 1024</div>
+<div><strong>program 2</strong><span>2048 – 2499</span><div class="pr-track"><i style="width:44.140625%"></i></div>452 / 1024</div>
+</div>
+<figcaption>蓝色是有效元素，斜线是尾块中需要屏蔽的 572 个位置。编号只表示分工，执行次序由 GPU 决定。</figcaption>
+</figure>
+<p>下文以 NVIDIA T4 上常见的单线程块配置为例。每个 program 对应一个 CUDA 线程块（block），一个 warp 含 32 个线程。4 个 warp 一共 128 个线程，处理一个完整块时，平均每个线程负责 1024 ÷ 128 = 8 个输出。具体是哪 8 个，由编译器选择的数据布局决定。</p>
+<h2 id="sm">线程块在哪里执行？</h2>
+<p>一张 GPU 上有多个流式多处理器（Streaming Multiprocessor，简称 SM）。线程块被分派到某个 SM，SM 为它分配寄存器和共享内存等资源。只要资源够，一个 SM 可以同时容纳多个线程块。<code>program_id(0)</code> 给出的是这块工作在网格中的编号，无法据此判断物理 SM 编号。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>读到的名字</th><th>对应的问题</th><th>在本例中</th></tr></thead>
+<tbody>
+<tr><td>grid</td><td>整次启动有多少份工作？</td><td>3 个 program</td></tr>
+<tr><td>program / block</td><td>一份工作覆盖哪些数据？</td><td>最多 1024 个输出位置</td></tr>
+<tr><td>warp</td><td>硬件以多大一组调度线程？</td><td>每组 32 个线程，每个 block 有 4 组</td></tr>
+<tr><td>lane</td><td>一个线程在 warp 内排第几？</td><td>编号 0 到 31，每个 warp 都有这组编号</td></tr>
+<tr><td>SM</td><td>哪些硬件执行这些工作？</td><td>由调度器分配，3 个 block 可以落到不同 SM 上</td></tr>
+</tbody></table></div>
+<p>一个 warp 发出的加载请求还在等数据时，SM 可以调度另一个已经准备好的 warp。这就是用并行工作隐藏等待时间。这里只有 3 个 block，即使每个都分到不同的 SM，也最多让 3 个 SM 同时做这道题。小数组很适合检查下标，很难用来测出整张卡的吞吐上限。</p>
+<h2 id="memory">从显存读进来，数据放在哪里？</h2>
+<p>看这一行 <code>x = tl.load(a + offs, mask=valid, other=0.0)</code>。这里的 <code>a</code> 指向 GPU 上已经存在的张量。执行加载时，硬件根据地址查找数据，命中缓存就能省去更远的一次访问。把它和 Python 里的 <code>tensor.to("cuda")</code> 分开看，后者在输入位于 CPU 时才涉及这次主机到设备的拷贝。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>存储位置</th><th>谁能用</th><th>读代码时怎么理解</th></tr></thead>
+<tbody>
+<tr><td>寄存器</td><td>单个线程</td><td>常用于保存正在计算的值，例如累加器的一部分。临时值太多时可能溢出到 local memory。</td></tr>
+<tr><td>共享内存</td><td>这里由同一 block 的线程共享</td><td>适合交换或复用一块数据。编译器可以按需安排中转，普通加载可以直接得到供计算使用的值。</td></tr>
+<tr><td>L1 / L2 缓存</td><td>L1 靠近各自的 SM，L2 由多个 SM 共享</td><td>硬件管理，具体访问路径受架构与缓存策略影响。重复读同一地址可能命中缓存。</td></tr>
+<tr><td>显存（DRAM）</td><td>设备上的各个 SM</td><td>存放输入、输出等大张量。<a href="https://www.nvidia.com/en-us/data-center/tesla-t4/">T4 采用 16 GB GDDR6</a>，另一些 GPU 使用 HBM。</td></tr>
+</tbody></table></div>
+<p>例如矩阵乘法中的 <code>acc</code> 形状为 64 × 64，用 FP32 累加，共 16 KiB 的逻辑数据。这块数据由许多线程协作维护。单看 <code>tl.zeros</code> 这一行，既算不出每个线程最终使用多少个寄存器，也无法断定它分配了 16 KiB 共享内存。</p>
+<h2 id="coalescing">动手试试合并访存</h2>
+<p>设一个 warp 的 32 个线程各读一个不同的 FP32，每个数占 4 字节。按 <a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory">NVIDIA 对计算能力 6.0 及以上设备的说明</a>，可以数一数一次全局加载覆盖了多少个对齐的 32 字节段。一个段正好放 8 个 FP32。试着只把起点往右挪一个数，看看最后一个线程会读到哪里。</p>
+<figure class="primer" id="sectors">
+<div class="pr-controls">
+<label>步长 <select id="stride"><option value="1">1 · 连续</option><option value="2">2 · 隔一个</option><option value="4">4</option><option value="8">8 · 每段一个</option></select></label>
+<label>起点 <select id="shift"><option value="0">0 · 已对齐</option><option value="1">1 · 偏移 4 B</option></select></label>
+</div>
+<div class="pr-formula" id="address"></div>
+<div id="segments" aria-hidden="true"></div>
+<figcaption>每组 8 格代表一个 32 B 段，数字是发起读取的 lane 编号。灰格表示这条指令没有用到的位置。</figcaption>
+<div class="pr-result" id="traffic" role="status"></div>
+<noscript>连续且对齐时占 4 段，起点偏移一个元素后占 5 段。启用 JavaScript 可切换布局。</noscript>
+</figure>
+<p>连续且对齐时，线程 0 到 7 读完第一段，线程 8 到 15 读完第二段，依此类推，正好用满 4 段。起点改成 1 后，下标 32 落到第 5 段，利用率变成 128 ÷ 160 = 80%。步长改成 8，每个线程都进入新的一段，利用率只剩 12.5%。</p>
+<div class="worked"><b>这个百分比能预测耗时吗？</b><p>它只表示本条指令需要的字节占所覆盖内存段的比例。相邻 warp 可能复用缓存中的数据，硬件还能把等待时间与计算重叠。段数增加到 8 倍，不能直接推断整个 kernel 慢了 8 倍。</p></div>
+<h2 id="bandwidth">向量加法看带宽，矩阵乘法看复用</h2>
+<p>算 <code>c[i] = a[i] + b[i]</code>，每个 FP32 输出需要读 8 B、写 4 B，只做一次浮点加法。对 2500 万个元素，按算法计算的数据量是 300 MB。假设预热后用 GPU 计时得到 1.5 ms，有效带宽就是 300 MB ÷ 0.0015 s = 200 GB/s。这里用十进制单位，时间是演算示例。</p>
+<p>再看<a href="matrix-multiplication-triton.html">矩阵乘法</a>的一轮。A 块是 64 × 32，B 块是 32 × 64，共读入 4096 个 FP32，即 16 KiB。每个 A 元素可以参与 64 个输出的计算。把一次乘加记成两次浮点运算，整轮有 2 × 64 × 64 × 32 = 262144 FLOP。只计算本轮两块输入、忽略最后写回时，每字节对应 16 FLOP。这种复用让计算单元有更多工作可做。</p>
+<p>Tensor Core 是专门做矩阵乘加的硬件。能否用上它，取决于 GPU 架构、输入类型、精度设置和编译结果。看到 <code>tl.dot</code> 时，先确认这些条件，再去看生成的指令。</p>
+<h2 id="experiment">第一次调参，先固定数据量</h2>
+<ol>
+<li>在同一张卡上固定输入形状和类型，先用 PyTorch 对照输出，单独检查尾块。</li>
+<li>固定每块 1024 个元素，分别试 2、4、8 个 warp。网格大小不变，块内协作线程数变成 64、128、256。</li>
+<li>先预热，排除首次编译。用 GPU 事件重复计时，读取结果前等待事件完成，记录中位耗时和有效带宽。</li>
+<li>如果更多 warp 反而慢了，再看寄存器、共享内存和驻留 warp 数。占用率指 SM 上活跃 warp 数与硬件允许的最大值之比。它反映可供调度的并行度，最终要比较的仍是耗时。</li>
+</ol>
+<p>接着读<a href="triton-basics.html">《Triton 常用指令入门》</a>，把工作量缩到 13 个数，就能亲手算出每个 program 读写的地址。硬件分工可对照 <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html">CUDA 编程模型</a>，启动参数见 <a href="https://triton-lang.org/main/python-api/generated/triton.Config.html">Triton Config</a>。</p>
+<script>
+(() => {
+  const root = document.getElementById('sectors');
+  const get = id => root.querySelector('#' + id);
+  function draw() {
+    const step = Number(get('stride').value), start = Number(get('shift').value);
+    const segments = new Map();
+    for (let lane = 0; lane < 32; lane++) {
+      const i = start + lane * step, seg = Math.floor(i / 8);
+      if (!segments.has(seg)) segments.set(seg, Array(8).fill(null));
+      segments.get(seg)[i % 8] = lane;
+    }
+    get('address').textContent = '下标 = ' + start + ' + lane × ' + step + '　·　最后一个下标 ' + (start + 31 * step);
+    get('segments').replaceChildren();
+    for (const [seg, lanes] of segments) {
+      const line = document.createElement('div');
+      const label = document.createElement('span');
+      label.textContent = seg * 8 + '–' + (seg * 8 + 7);
+      line.append(label);
+      lanes.forEach((lane, j) => {
+        const cell = document.createElement('span');
+        if (lane !== null) {
+          cell.className = 'pr-read';
+          cell.textContent = lane;
+          cell.title = 'lane ' + lane + ' → 下标 ' + (seg * 8 + j);
+        }
+        line.append(cell);
+      });
+      get('segments').append(line);
+    }
+    const bytes = segments.size * 32;
+    get('traffic').textContent = segments.size + ' 段 × 32 B = ' + bytes + ' B　·　有效 128 B　·　利用率 ' + Number((12800 / bytes).toFixed(1)) + '%';
+  }
+  root.addEventListener('change', draw);
+  draw();
+})();
+</script>
+<!--POST-END-->
+<nav class="related" aria-label="相关阅读"><span>Triton · 阅读顺序</span><span aria-current="page">01　GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？</span><a class="" href="/ai-infra/triton-basics.html">02　Triton 常用指令入门：写出第一个 kernel</a><a class="" href="/ai-infra/vector-addition-triton.html">03　LeetGPU Vector Addition：用 Triton 实现向量加法</a><a class="" href="/ai-infra/matrix-multiplication-triton.html">04　LeetGPU Matrix Multiplication：用 Triton 实现分块矩阵乘法</a></nav></article></div></main><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer></body></html>
