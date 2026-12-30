@@ -82,7 +82,7 @@ vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=4)</code></
 <li>先预热，排除首次编译。用 GPU 事件重复计时，读取结果前等待事件完成，记录中位耗时和有效带宽。</li>
 <li>如果更多 warp 反而慢了，再看寄存器、共享内存和驻留 warp 数。占用率指 SM 上活跃 warp 数与硬件允许的最大值之比。它反映可供调度的并行度，最终要比较的仍是耗时。</li>
 </ol>
-<p>接着读<a href="triton-basics.html">《Triton 常用指令入门》</a>，把工作量缩到 13 个数，就能亲手算出每个 program 读写的地址。硬件分工可对照 <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html">CUDA 编程模型</a>，启动参数见 <a href="https://triton-lang.org/main/python-api/generated/triton.Config.html">Triton Config</a>。</p>
+<p>接着读<a href="triton-basics.html">《Triton 语法与 GPU 硬件》</a>，沿用 2500 个元素的分块，在同一个算子里跟踪加载、计算和写回。硬件分工可对照 <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html">CUDA 编程模型</a>，启动参数见 <a href="https://triton-lang.org/main/python-api/generated/triton.Config.html">Triton Config</a>。</p>
 <script>
 (() => {
   const root = document.getElementById('sectors');
@@ -121,4 +121,4 @@ vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=4)</code></
 })();
 </script>
 <!--POST-END-->
-<nav class="related" aria-label="相关阅读"><span>Triton · 阅读顺序</span><span aria-current="page">01　GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？</span><a class="" href="/ai-infra/triton-basics.html">02　Triton 常用指令入门：写出第一个 kernel</a><a class="" href="/ai-infra/vector-addition-triton.html">03　LeetGPU Vector Addition：用 Triton 实现向量加法</a><a class="" href="/ai-infra/matrix-multiplication-triton.html">04　LeetGPU Matrix Multiplication：用 Triton 实现分块矩阵乘法</a></nav></article></div></main><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer></body></html>
+<nav class="related" aria-label="相关阅读"><span>Triton · 阅读顺序</span><span aria-current="page">01　GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？</span><a class="" href="/ai-infra/triton-basics.html">02　Triton 语法与 GPU 硬件：从 Grid、Block 到寄存器和缓存</a><a class="" href="/ai-infra/vector-addition-triton.html">03　LeetGPU Vector Addition：用 Triton 实现向量加法</a><a class="" href="/ai-infra/matrix-multiplication-triton.html">04　LeetGPU Matrix Multiplication：用 Triton 实现分块矩阵乘法</a></nav></article></div></main><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer></body></html>

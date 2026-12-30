@@ -14,14 +14,15 @@
     "series_order": 1
   },
   {
-    "title": "Triton 常用指令入门：写出第一个 kernel",
+    "title": "Triton 语法与 GPU 硬件：从 Grid、Block 到寄存器和缓存",
     "url": "/ai-infra/triton-basics.html",
     "date": "2026-12-30",
-    "excerpt": "用 13 个数写一个乘二加一的算子。切换 program，逐格跟踪 program_id、arange、mask、load 和 store，再把一维下标扩展到矩阵分块。",
+    "excerpt": "先对照常用语法理解线程分工、寄存器、共享内存、L1、L2 和 HBM，再用一个乘二加一的算子，跟踪 2500 个元素如何分块、读取、计算和写回。",
     "category": "AI Infra",
     "tags": [
       "AI Infra",
-      "Triton"
+      "Triton",
+      "GPU"
     ],
     "series": "Triton",
     "series_order": 2

@@ -420,7 +420,7 @@ pc = c + m[:, None] * K + k[None, :]</code></pre>
 <p>下一步可以固定 BN=32，对比 64 × 64 和 128 × 64 两种输出块，先确认结果一致，再比较多次运行的中位耗时。若想复用 B，还可以试着让同一列上相邻的输出块靠近调度，观察 L2 命中率。</p>
 </section>
 
-<div class="refs"><span>延伸阅读</span><a href="gpu-hardware-basics.html">GPU 硬件基础</a><a href="triton-basics.html">Triton 常用指令</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.dot.html">tl.dot ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html">tl.load ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.store.html">tl.store ↗</a></div>
+<div class="refs"><span>延伸阅读</span><a href="gpu-hardware-basics.html">GPU 硬件基础</a><a href="triton-basics.html">Triton 语法与硬件</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.dot.html">tl.dot ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html">tl.load ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.store.html">tl.store ↗</a></div>
 <footer class="readnext"><a class="more" href="vector-addition-triton.html"><small>LEETGPU　/　01</small><b>← 上一篇 · 向量加法</b></a><a href="#top">回到顶部 ↑</a></footer>
 </main></div>
 <!--REL-START--><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer><!--REL-END-->

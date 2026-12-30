@@ -353,7 +353,7 @@ tl.store(c + offs, x + y, mask=mask)</code></pre>
 <p>榜首 1.1820 ms 对应约 254 GB/s，约为标称带宽的 79%。调参时，可以先固定 4 个 warp，对比 1024、2048 和 4096 三种块大小，再固定块大小比较 4 和 8 个 warp。每组多跑几次、取中位数，才能区分稳定收益和测量波动。</p>
 </section>
 
-<div class="refs"><span>延伸阅读</span><a href="gpu-hardware-basics.html">GPU 硬件基础</a><a href="triton-basics.html">Triton 常用指令</a><a href="https://leetgpu.com/challenges/vector-addition?view=leaderboard">T4 排行榜 ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html">tl.load ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.store.html">tl.store ↗</a></div>
+<div class="refs"><span>延伸阅读</span><a href="gpu-hardware-basics.html">GPU 硬件基础</a><a href="triton-basics.html">Triton 语法与硬件</a><a href="https://leetgpu.com/challenges/vector-addition?view=leaderboard">T4 排行榜 ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.load.html">tl.load ↗</a><a href="https://triton-lang.org/main/python-api/generated/triton.language.store.html">tl.store ↗</a></div>
 <footer class="readnext"><a class="more" href="matrix-multiplication-triton.html"><small>LEETGPU　/　02</small><b>下一篇 · 矩阵乘法 →</b></a><a href="#top">回到顶部 ↑</a></footer>
 </main></div>
 <!--REL-START--><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer><!--REL-END-->

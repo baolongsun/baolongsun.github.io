@@ -221,3 +221,30 @@ body.vector .mast,body.matrix .mast{height:52px}
  #segments>div{gap:2px}
  #walk-grid [role=columnheader]{font-size:12px}
 }
+
+/* Triton syntax and hardware */
+.tr-level,.tr-route,.tr-metrics{display:grid;align-items:center;gap:10px}
+.tr-level{grid-template-columns:1.35fr 1fr 1fr 1.5fr;padding:11px 0}
+.tr-level+.tr-level{border-top:1px solid var(--rule)}
+.tr-level code{justify-self:start}
+.tr-level strong,.tr-metrics strong{color:var(--accent)}
+.tr-level small,.tr-route small,.tr-metrics{color:var(--sub);font:14px/1.6 system-ui,sans-serif}
+.tr-route{grid-template-columns:repeat(4,1fr)}
+.tr-route>div{display:grid;justify-items:center;gap:4px;padding:14px 4px;border:1px solid var(--rule);border-radius:7px;color:var(--sub)}
+.tr-route strong{font-size:clamp(14px,1.15vw,19px)}
+.tr-route .tr-active{background:color-mix(in srgb,var(--a) 9%,var(--well));color:var(--a)}
+.tr-route .tr-supply{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,var(--well));color:var(--accent)}
+#tr-pids{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,85px),1fr));gap:6px}
+#tr-pids button{cursor:pointer;color:var(--body);border:1px solid var(--rule);border-radius:6px;font:inherit;background:var(--sheet);padding:6px}
+#tr-pids button:hover{border-color:var(--a)}
+#tr-pids button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+#tr-pids span{display:block;height:17px;margin-top:4px;background:linear-gradient(to right,var(--a) var(--filled),transparent var(--filled)),var(--hatch)}
+.tr-metrics{grid-template-columns:repeat(3,1fr);margin-top:18px;text-align:center;align-items:end}
+.tr-metrics strong{display:block;font:600 clamp(16px,1.5vw,23px)/1.6 var(--mono)}
+@media(max-width:800px){
+ .tr-level{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px 10px}
+ .tr-level strong{grid-row:1;grid-column:2}
+ .tr-route{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tr-level small,.tr-route small,.tr-metrics{font-size:12px}
+ #tr-pids{grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
+}
