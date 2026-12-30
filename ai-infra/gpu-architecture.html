@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拆解一张 GPU 计算卡：从 SM、HBM 到多卡互联 · Baolong</title>
+<meta name="author" content="Baolong Sun"><meta name="description" content="以 H100 SXM 为例，沿数据路径拆解一张计算卡。对照 T4、A100 的规格，动手估算线程块驻留数、显存开销和矩阵乘法的性能上限。">
+<link rel="canonical" href="https://baolongsun.github.io/ai-infra/gpu-architecture.html">
+<link rel="stylesheet" href="/css/notebook.css">
+<script defer src="/js/catalog.js"></script>
+<script defer src="/js/notebook.js"></script>
+</head><body id="top" class="notebook article"><header class="site-head">
+<a href="/" class="identity"><svg viewBox="0 0 30 27" aria-hidden="true" fill="currentColor"><path d="M0 6 14 0l14 6-14 6z"/><path d="m0 13 4-2 10 4 10-4 4 2-14 6z" opacity=".7"/><path d="m0 20 4-2 10 4 10-4 4 2-14 6z" opacity=".42"/></svg>Baolong</a>
+<nav aria-label="站点导航"><a href="/">首页</a><a href="/categories/">分类</a><a href="/archives/">归档</a><a href="/tags/">标签</a><a href="/about/">关于</a></nav><div class="site-actions"><button id="findOpen" aria-haspopup="dialog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>搜索<kbd>/</kbd></button><button id="siteTheme" aria-label="切换深浅主题">☼</button></div>
+</header>
+<dialog id="finder" aria-label="站内搜索"><form method="dialog"><label for="query">搜索文章</label><button value="close" aria-label="关闭搜索">×</button></form>
+<input type="search" id="query" placeholder="搜索标题、分类、标签或正文" autocomplete="off">
+<nav id="suggested" aria-label="匹配的分类与标签"></nav><div id="hits" aria-live="polite"></div><div id="matches"></div></dialog>
+<main class="surface"><div class="post-head"><div class="entry-meta"><a class="cat-link" href="/categories/ai-infra/">AI Infra</a><a class="taglink" href="/tags/GPU/">#GPU</a></div>
+<h1>拆解一张 GPU 计算卡：从 SM、HBM 到多卡互联</h1><p>以 H100 SXM 为例，沿数据路径拆解一张计算卡。对照 T4、A100 的规格，动手估算线程块驻留数、显存开销和矩阵乘法的性能上限。</p><div class="byline"><time>2026-12-30</time>　Baolong Sun</div></div><div class="index-layout"><aside class="rail post-toc"><h2>本篇目录</h2><nav><a class="" href="#board">一张计算卡上有什么？</a><a class="" href="#specs">怎样读懂计算卡规格表？</a><a class="" href="#sm">进入 SM，看看计算怎样发生</a><a class="" href="#memory">寄存器、共享内存、L1、L2 与 HBM</a><a class="" href="#residency">算一算，一个 SM 能同时容纳多少块？</a><a class="" href="#capacity">算显存，权重之外还要留多少空间？</a><a class="" href="#fabric">扩展到多卡，数据走哪条路？</a><a class="" href="#roofline">一个线性层，究竟受算力还是带宽限制？</a><a class="" href="#inspect">拿到一台机器，先查什么？</a><a href="#top">↑ 回到顶部</a></nav></aside>
+<article class="prose">
+<!--POST-START-->
+<h2 id="board">一张计算卡上有什么？</h2>
+<p>两张同为 80 GB 的 GPU，能装下差不多大的模型，跑同一个模型却可能相差很远。要弄清差别，先跟着一块权重走一遍。它从主机内存进入显存，再被片上计算单元使用。如果模型分布在多张卡上，算完的部分结果还得送到其他 GPU。</p>
+<p>这里的计算卡指数据中心使用的 GPU 加速器。以 <strong>H100 SXM 80GB</strong> 为例，SXM 模组安装在服务器的专用底板上，常见的 PCIe 插卡则插在 PCIe 插槽里。外形、供电上限、散热条件和互联方式都可能影响同名 GPU 的实际表现。先看下图，再逐层展开。</p>
+<figure class="primer ga" id="ga-board">
+<div class="ga-host"><span>CPU · 主机内存</span><b>PCIe ↕</b><span>设备间传输</span></div>
+<div class="ga-package">
+<div class="ga-label">H100 SXM <span>单 GPU · 80 GB HBM3</span></div>
+<div class="ga-stacks"><span>HBM 0</span><span>HBM 1</span><span>HBM 2</span><span>HBM 3</span><span>HBM 4</span></div>
+<div class="ga-link">↕　10 个 512 位显存控制器　↕</div>
+<div class="ga-cache">L2　·　50 MB　·　多个 SM 共享</div>
+<div class="ga-link">↕　片上互联　↕</div>
+<div class="ga-cluster">
+<div class="ga-sm"><strong>放大一个 SM</strong>
+<div><span>Warp 调度器</span><span>寄存器文件</span><span>CUDA Core</span><span>Tensor Core</span></div>
+<div class="ga-local">L1 / 纹理缓存 / 共享内存</div>
+</div>
+<div class="ga-array"><strong>132 个 SM</strong><div id="ga-dots" aria-hidden="true"></div><span>每格代表一个 SM</span></div>
+</div>
+</div>
+<div class="ga-host"><span>本卡 GPU</span><b>NVLink ↔</b><span>其他 GPU / NVSwitch</span></div>
+<figcaption>H100 SXM 的逻辑结构。方格只表示启用的 SM 数量，框图省略了部分通路，位置和面积不对应芯片实体布局。</figcaption>
+</figure>
+<p>图中有三种容易混淆的带宽。<strong>PCIe</strong> 关系到主机和设备之间的数据交换，<strong>HBM 带宽</strong>关系到本卡从显存取数的速度，<strong>NVLink</strong> 关系到支持该互联的 GPU 之间如何交换数据。权重已经在本地显存时，每次矩阵乘法不需要把它从 CPU 重新传一遍。</p>
+<div class="worked"><b>为什么有的架构图画了 144 个 SM？</b><p><a href="https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/">NVIDIA 的 Hopper 架构说明</a>同时列出了完整 GH100 芯片与实际产品。完整设计有 144 个 SM，H100 SXM 启用 132 个。后者有 66 个 TPC，每个 TPC 含 2 个 SM。计算整卡的资源总量时，要用具体产品启用的数量。</p></div>
+
+<h2 id="specs">怎样读懂计算卡规格表？</h2>
+<p>下表固定型号和精度。T4 是前面两道 LeetGPU 题用到的卡，A100 与 H100 均选 80 GB SXM 版本。点型号可以核对产品页。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>规格</th><th><a href="https://www.nvidia.com/en-us/data-center/tesla-t4/">T4</a></th><th><a href="https://www.nvidia.com/en-us/data-center/a100/">A100 80GB SXM</a></th><th><a href="https://www.nvidia.com/en-us/data-center/h100/">H100 SXM</a></th></tr></thead>
+<tbody>
+<tr><th>架构</th><td>Turing</td><td>Ampere</td><td>Hopper</td></tr>
+<tr><th>显存</th><td>16 GB GDDR6</td><td>80 GB HBM2e</td><td>80 GB HBM3</td></tr>
+<tr><th>显存带宽</th><td>320+ GB/s</td><td>2039 GB/s</td><td>3350 GB/s</td></tr>
+<tr><th>FP32 峰值</th><td>8.1 TFLOPS</td><td>19.5 TFLOPS</td><td>67 TFLOPS</td></tr>
+<tr><th>稠密 FP16 矩阵峰值</th><td>65 TFLOPS</td><td>312 TFLOPS</td><td>约 989.5 TFLOPS</td></tr>
+<tr><th>标称功耗 / 最高 TDP</th><td>70 W</td><td>400 W</td><td>最高 700 W，可配置</td></tr>
+</tbody></table></div>
+<p><strong>容量</strong>以字节计，回答能存多少数据。<strong>带宽</strong>以字节每秒计，回答单位时间能搬多少数据。<strong>算力</strong>以每秒运算次数计，1 TFLOPS 等于每秒 10¹² 次浮点运算。做一次乘加通常按两次浮点运算计。表中带宽采用十进制单位，下文计算张量大小时还会用到 1 MiB = 2²⁰ B 和 1 GiB = 2³⁰ B。</p>
+<p>读产品页时留意星号。H100 的 FP16 Tensor Core 数字 1979 TFLOPS 带有结构化稀疏前提。表中按该数值的一半估算稠密上限。稀疏路径需要满足特定的非零分布、格式和指令要求，普通稠密权重即使包含一些零，也不能直接套用翻倍后的数字。早期架构介绍还可能给出预发布频率下的估值，这里用产品页标称值做计算。</p>
+<p>从 A100 换到 H100，表中的稠密 FP16 峰值约为原来的 3.17 倍，显存带宽约为 1.64 倍，容量相同。一个主要在读权重的任务和一个矩阵单元持续忙碌的任务，能获得的提速自然不同。功耗栏也不能直接当作实际耗电，比较能效还要同时记录平均功率与完成同一任务所用的时间。</p>
+
+<h2 id="sm">进入 SM，看看计算怎样发生</h2>
+<p>SM 是 GPU 上接收线程块、安排计算并保存执行状态的硬件单元。H100 SXM 的每个 SM 有 128 个 FP32 CUDA Core 和 4 个第四代 Tensor Core，合计 16896 个 FP32 CUDA Core、528 个 Tensor Core。两类单元擅长的指令不同，直接相加得不出有意义的“总核数”。</p>
+<h3>从一次启动到一条指令</h3>
+<ol>
+<li><strong>Grid 划分工作。</strong>CPU 提交一次 kernel 启动。网格里有许多线程块，常规单块配置下一个 Triton program 对应一个 CUDA block。</li>
+<li><strong>Block 分配到 SM。</strong>一个线程块的线程在同一个 SM 上执行。SM 要先为它留出寄存器、共享内存、warp 槽位等资源，同一时刻可以驻留多个块。</li>
+<li><strong>Warp 等待调度。</strong>每个 warp 有 32 个线程。若一组线程正在等待访存，调度器可以给另一组就绪线程发射指令。有足够多彼此独立的工作时，等待才容易被隐藏。</li>
+<li><strong>执行单元处理不同指令。</strong>地址运算、全局加载、普通浮点运算和矩阵乘加走不同的执行路径。一个 warp 正在执行程序，并不意味着每个计算单元都在忙。</li>
+</ol>
+<p>同一个 warp 内的线程走不同分支时，硬件可能需要分开执行各个路径，在每条路径上只激活相关线程。若许多线程长期处于屏蔽状态，吞吐会下降。尾块上的少量 mask 通常很有必要，是否值得单独处理，要看尾块在全部工作中的占比。</p>
+<h3>CUDA Core 和 Tensor Core 分别算什么？</h3>
+<p>逐元素加法、乘法等普通浮点指令使用通用计算通路。Tensor Core 面向分块的矩阵乘加，可以把一条矩阵操作理解成 <code>D = A × B + C</code>。输入分片和累加值由多条线程协同持有。写下 <code>tl.dot</code> 描述了矩阵运算，具体会生成什么指令，仍取决于输入类型、精度要求、布局、目标架构和编译器。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>格式</th><th>读规格时看什么</th><th>会改变什么</th></tr></thead>
+<tbody>
+<tr><td>FP32</td><td>每元素 4 B，常作精度基准</td><td>完整 FP32 乘法与允许降低乘法精度的矩阵路径要区分。</td></tr>
+<tr><td><a href="https://developer.nvidia.com/blog/accelerating-ai-training-with-tf32-tensor-cores/">TF32</a></td><td>支持该模式的 Tensor Core 可用较短的有效尾数做乘法</td><td>输入可以仍以 FP32 存储，不能按“每元素 2 B”计算显存。</td></tr>
+<tr><td>FP16 / BF16</td><td>每元素 2 B。BF16 指数范围较大，FP16 的有效精度较高</td><td>可用低精度输入、FP32 累加，再按输出类型写回。先检查误差，再比较速度。</td></tr>
+<tr><td>FP8 / INT8</td><td>原始元素占 1 B，支持的运算和格式因架构而异</td><td>需要考虑缩放参数、转换和量化开销。FP8 的浮点吞吐与 INT8 的整数吞吐不能直接互换。</td></tr>
+</tbody></table></div>
+
+<h2 id="memory">寄存器、共享内存、L1、L2 与 HBM</h2>
+<p>先看距离计算单元最近的存储，再沿着读取路径往外走。每一层都有自己的容量、共享范围和访问方式。下面的数字针对 H100，来自 <a href="https://docs.nvidia.com/cuda/hopper-tuning-guide/index.html">Hopper 调优指南</a>。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>位置</th><th>容量与作用域</th><th>代码里怎样观察</th></tr></thead>
+<tbody>
+<tr><td>寄存器文件</td><td>每个 SM 有 65536 个 32 位寄存器，合计 256 KiB</td><td>线程用它保存地址、操作数和累加器。查看每线程寄存器数与溢出访问。</td></tr>
+<tr><td>共享内存</td><td>每个 SM 最高 228 KiB，一个块可用上限为 227 KiB</td><td>常用于线程间交换和复用矩阵分块。分配越大，同时能驻留的块可能越少。</td></tr>
+<tr><td>L1 / 纹理缓存</td><td>与共享内存共用一个最高 256 KiB 的片上资源池</td><td>硬件管理缓存，具体划分依赖配置。不能把 256 KiB 与 228 KiB 相加。</td></tr>
+<tr><td>L2</td><td>整颗 GPU 共享 50 MB</td><td>不同 SM 反复读取相同数据时可能复用。观察 L2 流量与显存流量的差异。</td></tr>
+<tr><td>HBM3</td><td>单卡 80 GB，5 组堆叠显存</td><td>保存大张量、模型权重等。冷数据或无法留在缓存中的数据需要更频繁地经过显存接口。</td></tr>
+</tbody></table></div>
+<h3>为什么不把整张卡都做成高速缓存？</h3>
+<p>片上的 L1、L2 和共享内存主要使用 SRAM。它靠电路保持状态，访问快，单位容量占用的芯片面积也较大。显存采用 DRAM，用存储单元中的电荷表示数据，需要周期性刷新，但能以更高密度容纳大量数据。HBM 仍属于 DRAM。把数据放得更靠近计算单元，通常需要用更少的容量换取更低的访问延迟。</p>
+<p>延迟和带宽也要分开看。读取下一个地址必须依赖上一次读取结果时，排队等待的时间很难被隐藏。许多 warp 同时发出相互独立的连续请求时，则有机会把显存接口用满。即使两段程序读取的总字节数相同，完成时间也可能相差很大。</p>
+<h3>为什么 HBM 带宽能达到每秒数 TB？</h3>
+<p>HBM 将多层 DRAM 堆叠，通过很宽的接口连接 GPU。H100 SXM 的 10 个 512 位控制器合计提供 5120 位接口宽度。从 3350 GB/s 的标称带宽反推，平均每引脚约需 3350 × 8 ÷ 5120 ≈ 5.23 Gbit/s。这里乘以 8 是把 byte 换成 bit。显存带宽来自接口宽度和传输速率的共同作用。</p>
+<p>宽度还要靠访问模式利用起来。同一个 warp 内相邻线程访问相邻且对齐的地址时，硬件通常能用较少的内存段完成请求。若每个线程只取一小部分，取回的数据就可能大多派不上用场。可以用<a href="gpu-hardware-basics.html#coalescing">合并访存演示</a>切换步长，观察 32 个数占用的内存段。</p>
+<h3>一次加载不必走完所有层</h3>
+<p>普通全局加载若在 L1 命中，就能省去向下一级查询的工作。若 L1 未命中而 L2 命中，也无需读 HBM。执行 <code>tl.load</code> 后，计算需要的值可以直接由线程使用。共享内存适合显式或由编译器安排的协作搬运，普通加载没有必须经过它的要求。</p>
+<p>Hopper 还有专门的 Tensor Memory Accelerator（TMA），支持在全局内存与共享内存之间异步搬运多维数据。矩阵乘法可以让一部分缓冲区供当前轮使用，另一部分接收下一轮数据。消费者必须等相应搬运完成后才能读取。增加缓冲级数有机会隐藏延迟，但同时会占用更多片上空间。</p>
+
+<h2 id="residency">算一算，一个 SM 能同时容纳多少块？</h2>
+<p>假设某个 kernel 每个 block 使用 8 个 warp，也就是 256 个线程。编译报告显示每线程使用 64 个 32 位寄存器，每块申请 64 KiB 共享内存。要估算 H100 一个 SM 能驻留多少块，可以把每种资源分别除一次。</p>
+<figure class="primer ga" id="ga-occ">
+<div class="pr-controls">
+<label>每块 warp 数<select id="ga-warps"><option>2</option><option>4</option><option selected>8</option><option>16</option></select></label>
+<label>每线程寄存器数<select id="ga-reg"><option>32</option><option selected>64</option><option>96</option><option>128</option></select></label>
+<label>每块共享内存<select id="ga-shared"><option value="0">0 KiB</option><option value="16">16 KiB</option><option value="32">32 KiB</option><option value="64" selected>64 KiB</option><option value="96">96 KiB</option><option value="128">128 KiB</option></select></label>
+</div>
+<div class="ga-limits" id="ga-limits"></div>
+<div class="ga-label">SM 上的 warp 槽位 <span id="ga-count"></span></div>
+<div id="ga-slots" aria-hidden="true"></div>
+<div class="pr-result" id="ga-bound" role="status"></div>
+<figcaption>每格为一个 warp 槽位，着色代表理论可驻留的 warp。按最大共享内存配置估算，忽略分配粒度和其他调度限制。</figcaption>
+</figure>
+<p>默认条件下，warp 数允许 64 ÷ 8 = 8 块。一个 block 用 256 × 64 = 16384 个寄存器，寄存器文件允许 4 块。CUDA 每块另预留 1 KiB 共享内存，228 ÷ 65 向下取整得到 3 块。再考虑每个 SM 最多 32 块的架构上限，最小值为 <strong>3 块</strong>。总共 24 个 warp，占 64 个槽位的 37.5%。</p>
+<p>试着先把寄存器数从 64 降到 32，结果仍是 3 块，因为共享内存先用完了。再把共享内存改为 32 KiB，结果才会变成 6 块。优化前先找到最紧的限制，可以避免花时间缩减另一种资源。</p>
+<div class="worked"><b>驻留、就绪和正在执行是三件事</b><p>驻留说明线程块已取得资源。Warp 仍可能因为等待数据或同步而无法发射下一条指令。强行限制寄存器有时会引起溢出，原来能留在寄存器中的值需要通过 local memory 读写。即便占用率升高，运算也可能更慢。</p></div>
+<p>这组计算假定独立线程块、充足的任务量，以及超过 48 KiB 时已按要求启用动态共享内存。寄存器分配有粒度，硬件也可能采用较小的共享内存配置。实际请用 <a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy">CUDA 占用率工具</a>或 Nsight Compute 对照编译后的 kernel。</p>
+
+<h2 id="capacity">算显存，权重之外还要留多少空间？</h2>
+<p>在大模型推理中，首先要分清常驻权重、随请求增长的 KV Cache，以及运行时的临时空间。假设模型有 80 亿个参数，每个参数用 2 B 存放，仅权重就是 160 亿字节，约 14.90 GiB。即使能把权重装进一张 16 GB 的卡，也要继续计算请求能否运行。</p>
+<p>对于保留完整历史的常见注意力结构，每层都要保存每个历史 token 的 Key 和 Value。若采用分组查询注意力（GQA），公式中应使用实际存储的 KV 头数。以下假设所有序列等长，没有前缀共享、滑动窗口或跨卡切分。</p>
+<div class="worked"><b>KV Cache 字节数</b><p>2 × 层数 × KV 头数 × 每头维度 × 每元素字节数 × 序列长度 × 并发序列数</p></div>
+<p>取 32 层、8 个 KV 头、每头 128 维、FP16。单个 token 的缓存需要 2 × 32 × 8 × 128 × 2 = 131072 B，即 128 KiB。一条序列累计到 8192 个 token 时，缓存恰好是 1 GiB。</p>
+<figure class="primer ga" id="ga-cap">
+<div class="pr-controls">
+<label>并发序列<select id="ga-batch"><option>1</option><option selected>8</option><option>16</option><option>32</option></select></label>
+<label>每条序列的 token 数<select id="ga-tokens"><option>2048</option><option selected>8192</option><option>16384</option><option>32768</option></select></label>
+<label>KV 头数<select id="ga-heads"><option>1</option><option selected>8</option><option>32</option></select></label>
+</div>
+<div class="ga-stackbar" aria-hidden="true"><span id="ga-weight-bar"></span><span id="ga-kv-bar"></span></div>
+<div class="ga-key"><span>FP16 权重 · 14.90 GiB</span><span id="ga-kv"></span></div>
+<div class="pr-result" id="ga-total" role="status"></div>
+<figcaption>色条表示两项各占合计值的比例。这里固定参数量，单独研究缓存变化。真实模型改变 KV 头数时，权重规模也可能变化。</figcaption>
+</figure>
+<p>估算结果还没有加入激活、算子工作区、显存分配器预留、通信缓冲区及内存碎片。实际部署时先读设备可用字节数，再为这些项目留出空间。模型权重量化也不会自动缩小 KV Cache，两者的存储精度需要分别确认。进一步可读 <a href="https://developer.nvidia.com/blog/mastering-llm-techniques-inference-optimization/">NVIDIA 的推理显存分析</a>。</p>
+
+<h2 id="fabric">扩展到多卡，数据走哪条路？</h2>
+<p>单卡有足够的计算能力，分到多卡后仍可能慢在通信。先确定数据的源和目的地，再看对应的链路。两张 GPU 同在一台服务器上，彼此间的实际路径也可能不同。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>通路</th><th>常见用途</th><th>容易忽略的条件</th></tr></thead>
+<tbody>
+<tr><td>PCIe</td><td>主机与 GPU 交换数据，部分 GPU 间的点对点通信</td><td>实际代际、链路宽度、PCIe 交换机和 CPU 的 NUMA 拓扑都可能影响可用带宽。</td></tr>
+<tr><td>NVLink</td><td>有对应硬件连接的 GPU 高速互传</td><td>H100 SXM 的 18 条 NVLink 每条双向合计 50 GB/s。标称的 900 GB/s 是每 GPU 所有链路的双向聚合量，不能当成某一对卡单向复制的实测速率。</td></tr>
+<tr><td>NVSwitch</td><td>在支持的系统中交换来自多张 GPU 的 NVLink 数据</td><td>提供交换通路，程序仍需明确权重怎样切分、数据怎样同步。</td></tr>
+<tr><td>网卡与交换网络</td><td>跨服务器传输，常见 InfiniBand 或以太网</td><td>还要看网卡到 GPU 的路径、网络拥塞和集合通信算法。网卡常标 Gbit/s，除以 8 才是 GB/s。</td></tr>
+</tbody></table></div>
+<p>以张量并行为例，若沿矩阵的公共维度切分，每张卡可以先算出一份部分和。需要让各卡都拿到完整结果时，可使用 <a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html">AllReduce</a> 完成跨卡求和与分发。若每层都要做这一步，小批量时消息启动延迟可能很显著，大批量时则更要关注传输字节数和链路吞吐。</p>
+<p>在线路上单向传输 1 GB 有效数据，假设这条路径的实测单向吞吐为 50 GB/s，光传输就需要约 20 ms。集合通信还可能有多轮交换和同步，需按具体算法估算。两张 80 GB 的卡也不会自动变成一块能随意分配的 160 GB 连续显存，应用仍需管理分片。</p>
+<pre><code>nvidia-smi -L
+nvidia-smi topo -m</code></pre>
+<p>第一条列出可见设备，第二条查看实际拓扑。按输出中的图例读，<code>NV#</code> 表示由若干条 NVLink 组成的连接，<code>PIX</code> 经过一个 PCIe 交换机，<code>PHB</code> 经过 PCIe 主桥，<code>SYS</code> 还要跨 NUMA 节点互联。拓扑矩阵只告诉你路径，链路性能还得单独测量。</p>
+
+<h2 id="roofline">一个线性层，究竟受算力还是带宽限制？</h2>
+<p>把前面几层硬件连起来看。假设要计算 <code>Y = XW</code>，其中 X 的形状是 M × 8192，权重 W 是 8192 × 8192，输出 Y 是 M × 8192。这里的 M 是同一次矩阵乘法合并处理的 token 行数。输入、权重和输出都按 FP16 存储，乘法使用稠密矩阵路径，内部用 FP32 累加。</p>
+<p>忽略偏置，假设 X 和 W 各从显存读一次，Y 写一次，权重开始时不在缓存里。一次乘加按两次浮点运算计。按这个理想化模型，可以直接算出两项成本。</p>
+<ul>
+<li>运算量 F = 2 × M × 8192² FLOP。</li>
+<li>显存流量 Q = 2 × (8192² + 2 × M × 8192) B。前面的 2 是每个 FP16 元素的字节数。</li>
+<li>算术强度 I = F ÷ Q，表示每搬运 1 B 数据平均做多少次浮点运算。</li>
+</ul>
+<p><a href="https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html">Roofline 模型</a>把吞吐上限写成 <code>min(算力峰值, 显存带宽 × I)</code>。两条线的交点叫拐点，对应的算术强度是算力峰值除以显存带宽。下图可以切换型号，再改变 M，观察圆点落在斜线段还是水平段。</p>
+<figure class="primer ga" id="ga-roof">
+<div class="pr-controls">
+<label>计算卡<select id="ga-device"><option value="t4">T4</option><option value="a100">A100 80GB SXM</option><option value="h100" selected>H100 SXM</option></select></label>
+<label>输入行数 M<select id="ga-rows"><option>1</option><option>8</option><option>32</option><option>128</option><option selected>256</option><option>512</option><option>1024</option><option>4096</option></select></label>
+</div>
+<div class="ga-key"><span>带宽上限</span><span>算力上限</span><span>当前理论上限</span></div>
+<svg id="ga-plot" role="img" aria-label="算术强度与理论吞吐上限的双对数坐标图" viewBox="0 0 640 310"></svg>
+<div class="ga-stats"><div>显存流量<strong id="ga-traffic"></strong></div><div>算术强度<strong id="ga-intensity"></strong></div><div>拐点<strong id="ga-ridge"></strong></div></div>
+<div class="ga-times"><span>按带宽估时</span><i><b id="ga-band-bar"></b></i><strong id="ga-band-time"></strong></div>
+<div class="ga-times"><span>按算力估时</span><i><b id="ga-math-bar"></b></i><strong id="ga-math-time"></strong></div>
+<div class="pr-result" id="ga-verdict" role="status"></div>
+<figcaption>横纵轴均为对数尺度。两条时间条按本次较长的一项缩放。T4 带宽按 320 GB/s 近似，所有圆点都是模型计算值，未采集真机数据。</figcaption>
+</figure>
+<p><strong>先固定 H100。</strong> M = 1 时，单是权重就有 128 MiB，一行输入几乎没有机会跨行复用它。按峰值带宽算，搬运约需 40.1 μs。M = 256 时，同一份权重服务 256 行，理想流量只增至 136 MiB，算术强度约为 241 FLOP/B，仍低于 H100 约 295 FLOP/B 的拐点。M 提到 512，强度约为 455 FLOP/B，算力成为模型中更紧的限制。</p>
+<p><strong>再固定 M = 256，换成 A100。</strong> 同一运算仍是约 241 FLOP/B，A100 的拐点却只有约 153 FLOP/B。此时圆点落在水平段。这个对比解释了为什么同一个 kernel 换卡后，优先优化的方向可能改变。</p>
+<div class="worked"><b>为什么图上的时间常常比实测短？</b><p>图中假设有效复用、峰值吞吐和充分重叠。真实 kernel 可能重复读取同一块权重，遇到形状不对齐、块数不足、同步开销或功耗限制。如果输入已经命中缓存，实际显存流量也可能更小。分析真机时应把 Q 换成观测到的对应层级流量，参考<a href="https://docs.nvidia.com/deeplearning/performance/dl-performance-matrix-multiplication/index.html">矩阵乘法性能指南</a>核对计算路径。</p></div>
+
+<h2 id="inspect">拿到一台机器，先查什么？</h2>
+<pre><code>nvidia-smi --query-gpu=index,name,memory.total,memory.used,utilization.gpu,utilization.memory,power.draw,temperature.gpu --format=csv -l 1</code></pre>
+<p>上面的只读命令每秒刷新一次，按 Ctrl+C 停止。部分设备或虚拟化环境中的字段可能显示 N/A。<a href="https://docs.nvidia.com/deploy/nvidia-smi/index.html">nvidia-smi 文档</a>对不同指标的统计口径有明确区分。</p>
+<ol>
+<li><strong>先确认可见资源。</strong>核对型号、可用显存与拓扑。如果设备开启了 <a href="https://docs.nvidia.com/datacenter/tesla/mig-user-guide/introduction.html">MIG</a>，一个实例只拥有分配给它的部分计算和存储资源，整卡规格不能照搬。</li>
+<li><strong>区分占用量与忙碌时间。</strong><code>memory.used</code> 是已使用的显存容量。<code>utilization.memory</code> 反映采样期间设备内存有读写的时间比例，不能拿它乘以标称带宽来估算 GB/s。</li>
+<li><strong>不要只看 GPU-Util。</strong>采样期间只要有至少一个 kernel 在运行，就计入 GPU 忙碌时间。即使显示 100%，仍可能只有少量 SM 在忙，或者大部分时间都在等数据。</li>
+<li><strong>用时间线找慢的阶段。</strong>先看 CPU 提交、数据拷贝、计算、跨卡通信之间有没有空隙。再用 Nsight Compute 检查热点 kernel 的线程块数、每线程寄存器、共享内存、实际带宽和计算吞吐。</li>
+<li><strong>做一次可重复的对照。</strong>固定输入、精度、设备和并发，预热后重复测量。只改一个变量，记录耗时、吞吐、显存峰值和误差。若持续运行后变慢，再对照温度、频率和功率限制。</li>
+</ol>
+<p>想回到代码，可以接着看<a href="triton-basics.html#memory">语法和硬件的对应关系</a>，或打开<a href="matrix-multiplication-triton.html">分块矩阵乘法</a>，观察增大分块时哪些输入获得了更多复用、哪些中间值需要在片上保留更久。</p>
+<script>
+(() => {
+  const get = key => document.getElementById('ga-' + key);
+  const num = key => Number(get(key).value);
+  const put = (key, text) => { get(key).textContent = text; };
+  const bar = (key, ratio) => { get(key).style.width = (100 * ratio) + '%'; };
+  const watch = (id, handler) => {
+    get(id).addEventListener('change', handler);
+    handler();
+  };
+  function cells(id, count) {
+    const parent = get(id);
+    for (let i = 0; i < count; ++i) parent.append(document.createElement('i'));
+    return [...parent.children];
+  }
+  cells('dots', 132);
+  const slots = cells('slots', 64);
+  watch('occ', () => {
+    const w = num('warps'), r = num('reg'), s = num('shared');
+    const limits = [
+      ['Warp 槽位', Math.floor(64 / w)],
+      ['寄存器', Math.floor(65536 / (32 * w * r))],
+      ['共享内存', Math.floor(228 / (s + 1))],
+      ['架构上限', 32]
+    ];
+    const blocks = Math.min(...limits.map(pair => pair[1])), active = blocks * w;
+    get('limits').replaceChildren();
+    for (const [label, value] of limits) {
+      const cell = document.createElement('div'), val = document.createElement('strong');
+      cell.textContent = label;
+      val.textContent = value + ' 块';
+      if (value === blocks) cell.className = 'ga-min';
+      cell.append(val);
+      get('limits').append(cell);
+    }
+    slots.forEach((slot, i) => slot.classList.toggle('ga-used', i < active));
+    put('count', active + ' / 64');
+    const limiting = limits.filter(pair => pair[1] === blocks).map(pair => pair[0]).join('、');
+    put('bound', '最多驻留 ' + blocks + ' 块　·　理论占用率 ' + (active * 100 / 64) + '%　·　受' + limiting + '限制');
+  });
+  watch('cap', () => {
+    const weights = 8e9 * 2 / 2**30;
+    const kv = 2 * 32 * num('heads') * 128 * 2 * num('tokens') * num('batch') / 2**30;
+    bar('weight-bar', weights / (weights + kv));
+    bar('kv-bar', kv / (weights + kv));
+    put('kv', 'KV Cache · ' + kv + ' GiB');
+    put('total', '权重和 KV Cache 合计 ' + (weights + kv).toFixed(2) + ' GiB　·　未计入运行时额外开销');
+  });
+
+  const plot = get('plot');
+  function svg(name, attrs, label) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (label) el.textContent = label;
+    plot.append(el);
+  }
+  const line = (x1,y1,x2,y2,stroke,width=1,dash='none') =>
+    svg('line',{x1,y1,x2,y2,stroke,'stroke-width':width,'stroke-dasharray':dash});
+  const label = (x,y,text,anchor='middle') => svg('text',{x,y,'text-anchor':anchor},text);
+  function chart(peak, bw, intensity, roof) {
+    const X = i => 62 + 544 * (Math.log2(i) + 1) / 13;
+    const Y = p => 248 - 215 * (Math.log2(p) + 2) / 13;
+    const ridge = peak / bw;
+    const grid = 'var(--rule)', warm = 'var(--warm)';
+    plot.replaceChildren();
+    label(8,19,'理论吞吐 · TFLOPS','start');
+    for (const y of [0.25,1,4,16,64,256,1024]) {
+      line(62,Y(y),606,Y(y),grid);
+      label(51,Y(y)+5,String(y),'end');
+    }
+    for (const x of [1,4,16,64,256,1024,4096]) {
+      line(X(x),33,X(x),248,grid);
+      label(X(x),269,String(x));
+    }
+    label(334,301,'算术强度 · FLOP/B');
+    line(X(ridge),Y(peak),X(ridge),248,'var(--sub)',1,'4 5');
+    const start = Math.max(0.5, 0.25 / bw);
+    line(X(start),Y(start*bw),X(ridge),Y(peak),'var(--a)',3.5);
+    line(X(ridge),Y(peak),606,Y(peak),'var(--accent)',3.5);
+    line(X(intensity),Y(roof),X(intensity),248,warm,1.5,'4 4');
+    svg('circle',{cx:X(intensity),cy:Y(roof),r:6.5,fill:warm,stroke:'var(--well)','stroke-width':2});
+  }
+  const cards = {t4:[65,0.320],a100:[312,2.039],h100:[989.5,3.350]};
+  watch('roof', () => {
+    const [peak, bw] = cards[get('device').value];
+    const m = num('rows'), d = 8192, bytes = 2 * (d*d + 2*m*d), work = 2*m*d*d;
+    const intensity = work / bytes, roof = Math.min(peak, bw * intensity);
+    const memory = bytes / (bw * 1e6), compute = work / (peak * 1e6);
+    const slower = Math.max(memory, compute);
+    put('traffic', Number((bytes / 2**20).toFixed(2)) + ' MiB');
+    put('intensity', intensity.toFixed(intensity < 1 ? 4 : 1) + ' FLOP/B');
+    put('ridge', (peak / bw).toFixed(1) + ' FLOP/B');
+    bar('band-bar', memory / slower);
+    bar('math-bar', compute / slower);
+    put('band-time', memory.toFixed(2) + ' μs');
+    put('math-time', compute.toFixed(2) + ' μs');
+    put('verdict', (memory > compute ? '带宽' : '算力') + '限制更紧　·　理论上限 ' + roof.toFixed(2) + ' TFLOPS　·　理想耗时 ' + slower.toFixed(2) + ' μs');
+    chart(peak,bw,intensity,roof);
+  });
+})();
+</script>
+<!--POST-END-->
+<nav class="related" aria-label="相关阅读"><span>继续阅读</span><a class="" href="/ai-infra/gpu-hardware-basics.html">较早一篇 · GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？</a></nav></article></div></main><footer class="site-foot"><span>Baolong Sun</span><a href="/links/">链接</a><a href="https://github.com/baolongsun">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer></body></html>

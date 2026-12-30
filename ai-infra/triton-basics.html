@@ -183,6 +183,7 @@ if __name__ == "__main__":
 <tr><td>加载主要从哪一层得到数据？</td><td>Memory Workload Analysis</td><td>分开读 L1/TEX、L2 的命中率和 DRAM 读写字节。各层统计的请求集合不同，不能把两级命中率直接相加。</td></tr>
 </tbody></table></div>
 <p>这个案例只有 3 个线程块，适合对照代码理解分工，测出的缓存比例容易波动。若要比较性能，保持算子不变，把输入放大，固定 GPU、形状和类型，预热后每次只改一个参数。更多指标见 <a href="https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html">Nsight Compute 指标说明</a>和<a href="https://docs.nvidia.com/nsight-compute/NsightComputeCli/index.html">命令行手册</a>。</p>
+<p>从单个 program 再往外看，<a href="gpu-architecture.html">计算卡硬件详解</a>把 SM、显存和多卡互联放在同一张图里，并用 Roofline 估算矩阵乘法的性能上限。</p>
 <p>延伸阅读　<a href="gpu-hardware-basics.html#coalescing">合并访存</a> · <a href="vector-addition-triton.html">向量加法</a> · <a href="matrix-multiplication-triton.html">矩阵乘法</a> · <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html">CUDA 编程模型</a></p>
 <script>
 (() => {

@@ -1,5 +1,17 @@
 [
   {
+    "title": "拆解一张 GPU 计算卡：从 SM、HBM 到多卡互联",
+    "url": "/ai-infra/gpu-architecture.html",
+    "date": "2026-12-30",
+    "excerpt": "以 H100 SXM 为例，沿数据路径拆解一张计算卡。对照 T4、A100 的规格，动手估算线程块驻留数、显存开销和矩阵乘法的性能上限。",
+    "category": "AI Infra",
+    "tags": [
+      "AI Infra",
+      "GPU"
+    ],
+    "series": "GPU"
+  },
+  {
     "title": "GPU 硬件基础：一个 Triton 程序在显卡上怎么跑？",
     "url": "/ai-infra/gpu-hardware-basics.html",
     "date": "2026-12-30",

@@ -75,6 +75,7 @@ vector_add_kernel[grid](a, b, c, N, BLOCK_SIZE=BLOCK_SIZE, num_warps=4)</code></
 <p>算 <code>c[i] = a[i] + b[i]</code>，每个 FP32 输出需要读 8 B、写 4 B，只做一次浮点加法。对 2500 万个元素，按算法计算的数据量是 300 MB。假设预热后用 GPU 计时得到 1.5 ms，有效带宽就是 300 MB ÷ 0.0015 s = 200 GB/s。这里用十进制单位，时间是演算示例。</p>
 <p>再看<a href="matrix-multiplication-triton.html">矩阵乘法</a>的一轮。A 块是 64 × 32，B 块是 32 × 64，共读入 4096 个 FP32，即 16 KiB。每个 A 元素可以参与 64 个输出的计算。把一次乘加记成两次浮点运算，整轮有 2 × 64 × 64 × 32 = 262144 FLOP。只计算本轮两块输入、忽略最后写回时，每字节对应 16 FLOP。这种复用让计算单元有更多工作可做。</p>
 <p>Tensor Core 是专门做矩阵乘加的硬件。能否用上它，取决于 GPU 架构、输入类型、精度设置和编译结果。看到 <code>tl.dot</code> 时，先确认这些条件，再去看生成的指令。</p>
+<p>想进一步看一张卡上有多少个 SM、寄存器和共享内存怎样限制并发，可以读<a href="gpu-architecture.html#residency">计算卡硬件详解里的驻留计算器</a>。</p>
 <h2 id="experiment">第一次调参，先固定数据量</h2>
 <ol>
 <li>在同一张卡上固定输入形状和类型，先用 PyTorch 对照输出，单独检查尾块。</li>
